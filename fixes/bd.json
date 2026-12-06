@@ -6,9 +6,44 @@
   "wp-51940532": [
    92.292,
    23.3857
+  ],
+  "wp-81357884": [
+   90.12407,
+   22.16164
+  ],
+  "wp-62523754": [
+   92.274342,
+   23.167281
+  ],
+  "wp-13425546": [
+   91.113739,
+   22.258597
+  ],
+  "wp-43310001": [
+   92.50541,
+   21.9298
+  ],
+  "wp-37943709": [
+   90.59347,
+   23.65651
+  ],
+  "bnwp-802296": [
+   90.38333,
+   23.75
+  ],
+  "bnwp-986755": [
+   91.89306,
+   23.25944
   ]
  },
  "notes": {
-  "wp-51940532": "Sajek Valley: Wikipedia's coordinates (23.635, 92.49) lie in Mizoram, India; these are OpenStreetMap's for Sajek, Baghaichhari, Rangamati (checked 2026-12-04)."
+  "wp-51940532": "Sajek Valley: Wikipedia's coordinates (23.635, 92.49) lie in Mizoram, India; these are OpenStreetMap's for Sajek, Baghaichhari, Rangamati (checked 2026-12-04).",
+  "wp-81357884": "Agnijhora-71: Wikipedia's coordinates (24.212, 89.276) lie near Sirajganj; the sculpture stands at the Town Hall intersection in Barguna. These are OpenStreetMap's for Barguna Town Hall, and match Wikidata (checked 2026-12-06).",
+  "wp-62523754": "Pablakhali Wildlife Sanctuary: Wikipedia's coordinates (21.667, 92.133) lie near Teknaf; the sanctuary is at the northern end of Kaptai Lake, on the Kassalong River. These are Wikidata's, in Baghaichhari, Rangamati (checked 2026-12-06).",
+  "wp-13425546": "Hatiya Island: Wikipedia's coordinates (22.667, 91) are a rough guess north of the island. These are Wikidata's, in Hatiya Upazila, Noakhali (checked 2026-12-06).",
+  "wp-43310001": "Jadipai Waterfall: Wikipedia's coordinates (21.552, 92.326) lie about 45 km away. These are OpenStreetMap's for the waterfall in Jadipai Para, Ruma, Bandarban (checked 2026-12-06).",
+  "wp-37943709": "Goaldi Mosque: Wikipedia's coordinates (23.392, 90.354) lie about 40 km away. These are OpenStreetMap's for the mosque in Sonargaon, Narayanganj (checked 2026-12-06).",
+  "bnwp-802296": "Ambar Shah's Mosque: Wikipedia and Wikidata give 23.45, 90.23 (Madaripur), which is 23°45', 90°23' typed as decimals. Read as minutes it lands in Dhaka near Karwan Bazar, where the article puts the mosque; good to about 1 km, as OpenStreetMap has no entry (checked 2026-12-06).",
+  "bnwp-986755": "Panchhari Shantipur Oronyo Kutir: Wikipedia gives 23.1534, 91.5335 (Feni), which is 23°15'34\", 91°53'35\" typed as decimals. Read that way it lands in Panchhari, Khagrachhari, where the article puts it (checked 2026-12-06)."
  }
 }
