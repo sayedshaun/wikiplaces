@@ -53,6 +53,25 @@ FORMAT = 1
 SHOW_DOUBTS = 20
 
 
+def coordinate_checks(doubts: list[dict], places: list[dict]) -> list[dict]:
+    """The places to check by hand, as version.json and meta keep them."""
+    popularity = {p["id"]: p["popularity"] for p in places}
+    return [
+        {
+            "id": r["id"],
+            "name": r["name"],
+            "popularity": popularity[r["id"]],
+            "latitude": r["lat"],
+            "longitude": r["lon"],
+            "wikidata_latitude": r["coord_wikidata"][0],
+            "wikidata_longitude": r["coord_wikidata"][1],
+            "km_apart": r["coord_doubt"],
+        }
+        for r in doubts
+        if r["id"] in popularity and r.get("coord_wikidata")
+    ]
+
+
 def settings(code: str) -> dict:
     """
     default.json, then the generated line, then the country's own file; plus
@@ -257,6 +276,10 @@ def build_country(code: str, args, w: wiki.Wiki) -> dict | None:
         "files": files,
         "by_language": count("wiki"),
         "coordinates_from": count("coord_source"),
+        # every place whose two points disagree and nothing settled which is right,
+        # the furthest apart first: for a hand fix (publish.py gathers them all into
+        # the release's coordinates-to-check.csv)
+        "coordinate_checks": coordinate_checks(doubts, places),
         "areas": cfg["areas"] if data else "geoBoundaries gbOpen",
         "credits": {
             "text": "Wikipedia, CC BY-SA 4.0: each place's text_source names its page",

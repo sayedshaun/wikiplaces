@@ -28,6 +28,7 @@ on:
 permissions:
   contents: write # to publish the release
   actions: write # to keep the daily schedule on (see "Keep the schedule on")
+  issues: write # to keep the "Coordinates to check" issue up to date
 
 concurrency:
   group: monthly-build
@@ -168,4 +169,20 @@ jobs:
           else
             gh release edit "$TAG" --notes-file release/notes.md
             echo "$TAG: $have of $wanted countries this month."
+          fi
+      # One open issue, "Coordinates to check", rewritten after every build: the places whose Wikipedia and Wikidata points
+      # disagree and that the build could not settle, the most popular first (all of them: the release's coordinates-to-check.csv)
+      - name: Coordinates to check issue
+        if: hashFiles('release/coordinates-to-check.csv') != ''
+        continue-on-error: true
+        env:
+          TAG: ${{ needs.plan.outputs.tag }}
+        run: |
+          python3 -I scripts/publish.py issue --csv release/coordinates-to-check.csv --tag "$TAG" --repo "$GITHUB_REPOSITORY" > issue.md
+          title="Coordinates to check"
+          num=$(gh issue list --state open --search "\"$title\" in:title" --json number,title --jq ".[] | select(.title == \"$title\") | .number" | head -1)
+          if [ -n "$num" ]; then
+            gh issue edit "$num" --body-file issue.md
+          else
+            gh issue create --title "$title" --body-file issue.md
           fi

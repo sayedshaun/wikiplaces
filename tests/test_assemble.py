@@ -185,6 +185,10 @@ class SelectTest(unittest.TestCase):
             },
         )
         self.assertEqual(
+            [r["coord_wikidata"] for r in kept],
+            [None, None, None, (23.8765, 90.8765), (23.7, 90.7), None],
+        )
+        self.assertEqual(
             [(r["name"], r["lat"], r["coord_source"], r["coord_doubt"]) for r in kept],
             [
                 ("Lost digit", 23.512, "wikidata", None),

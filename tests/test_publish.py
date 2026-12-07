@@ -1,5 +1,6 @@
 """Tests of the release steps (no network):  python3 -I -m unittest discover -s tests"""
 
+import csv
 import gzip
 import hashlib
 import json
@@ -77,19 +78,31 @@ def indexed(root: pathlib.Path, places: dict[str, int]) -> None:
     )
 
 
-def released(root: pathlib.Path, cc: str, places: int) -> None:
-    publish.package(
-        cc,
-        [place(i) for i in range(places)],
-        {},
-        {
-            "country": cc.upper(),
-            "built": "2026-12-01T00:00:00Z",
-            "places": places,
-            "photos": 0,
-        },
-        root,
-    )
+def check(i: int, popularity: int, km: int) -> dict:
+    return {
+        "id": f"wp-{i}",
+        "name": f"Place {i}",
+        "popularity": popularity,
+        "latitude": 23.43,
+        "longitude": 90.24,
+        "wikidata_latitude": 23.7,
+        "wikidata_longitude": 90.4,
+        "km_apart": km,
+    }
+
+
+def released(
+    root: pathlib.Path, cc: str, places: int, checks: list[dict] | None = None
+) -> None:
+    version = {
+        "country": cc.upper(),
+        "built": "2026-12-01T00:00:00Z",
+        "places": places,
+        "photos": 0,
+    }
+    if checks is not None:
+        version["coordinate_checks"] = checks
+    publish.package(cc, [place(i) for i in range(places)], {}, version, root)
 
 
 class PublishTest(unittest.TestCase):
@@ -172,6 +185,41 @@ class PublishTest(unittest.TestCase):
         self.assertEqual(
             (np["file"], np["places"], np["bytes"], np["sha256"]),
             ("np.sqlite.gz", 30, len(data), hashlib.sha256(data).hexdigest()),
+        )
+
+    def test_finish_gathers_the_coordinates_to_check(self):
+        released(self.cur, "bd", 10, [check(1, 3, 40), check(2, 5, 30)])
+        # built before the checks were kept: none
+        released(self.cur, "in", 10)
+        released(self.prev, "np", 10, [check(3, 3, 90)])
+        publish.finish(self.cur, self.prev, self.rel, ["bd", "in", "np"], True)
+        csv_path = self.rel / publish.CHECKS_FILE
+        with csv_path.open() as f:
+            rows = list(csv.DictReader(f))
+        self.assertEqual(
+            [(r["country"], r["id"], r["popularity"], r["km_apart"]) for r in rows],
+            [
+                ("BD", "wp-2", "5", "30"),
+                ("NP", "wp-3", "3", "90"),
+                ("BD", "wp-1", "3", "40"),
+            ],
+        )
+        body = publish.issue_body(csv_path, "snapshot-2027-01", "o/r", top=2)
+        self.assertIn("**3 places** in `snapshot-2027-01`", body)
+        self.assertIn(
+            "releases/download/snapshot-2027-01/coordinates-to-check.csv", body
+        )
+        self.assertIn("[Place 2](https://en.wikipedia.org/?curid=2) `wp-2`", body)
+        self.assertNotIn("wp-1`", body)
+
+    def test_finish_writes_an_empty_list_when_nothing_to_check(self):
+        released(self.cur, "bd", 10)
+        publish.finish(self.cur, self.prev, self.rel, ["bd"], False)
+        with (self.rel / publish.CHECKS_FILE).open() as f:
+            self.assertEqual(list(csv.DictReader(f)), [])
+        self.assertIn(
+            "**0 places**",
+            publish.issue_body(self.rel / publish.CHECKS_FILE, "t", "o/r"),
         )
 
 
