@@ -54,13 +54,24 @@ MAXLAG_SLOW, SLOW_AFTER, SLOW_FOR = 30, 120, 3600
 
 class Wiki:
     def __init__(
-        self, pause: float = 0.25, tries: int = 7, patience: float = 7200, log=print
+        self,
+        pause: float = 0.25,
+        tries: int = 7,
+        patience: float = 1800,
+        budget: float = 2700,
+        log=print,
     ):
         self.pause = pause
         self.tries = tries
         # how long, in all, one request may wait for a busy server (maxlag): Wikidata
         # can lag for many minutes
         self.patience = patience
+        # how long all requests together may wait for busy servers before the build
+        # gives up (reset for each country: see build_places.py). An outage of hours
+        # then fails a country in under an hour instead of holding a runner for six;
+        # the next day's run builds it again.
+        self.budget = budget
+        self.busy = 0.0
         self.log = log
         self.calls = 0
         # hosts whose replicas have lagged past MAXLAG for SLOW_AFTER seconds: until
@@ -140,10 +151,10 @@ class Wiki:
                 # patience) without using up a try
                 lag = error.get("lag")
                 delay = max(wait, float(lag) if isinstance(lag, (int, float)) else 0)
-                if waited + delay > self.patience:
+                if waited + delay > self.patience or self.busy + delay > self.budget:
                     raise RuntimeError(
                         f"{endpoint}: still busy ({error.get('code')}) after "
-                        f"{waited:.0f} s"
+                        f"{waited:.0f} s ({self.busy:.0f} s in all)"
                     )
                 self.log(
                     (
@@ -155,6 +166,7 @@ class Wiki:
                 )
                 time.sleep(delay)
                 waited += delay
+                self.busy += delay
                 tries -= 1
                 # a replica that stays a little behind for long (Wikidata's, seen from
                 # some data centres, for hours): accept a larger lag for a while instead
