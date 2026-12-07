@@ -46,6 +46,7 @@ complete one:
 ```
 https://github.com/sayedshaun/wikiplaces/releases/latest/download/index.json        every country: built, counts, file, size, sha256
 https://github.com/sayedshaun/wikiplaces/releases/latest/download/<cc>.sqlite.gz    one country: places, photos and a search index
+https://github.com/sayedshaun/wikiplaces/releases/latest/download/coordinates-to-check.csv   places whose coordinates need a hand check
 ```
 
 `<cc>` is the two-letter country code in lower case: `bd`, `jp`, `fr`, `us`, … Each database is a gzipped SQLite file, from a few KB
@@ -115,7 +116,7 @@ One SQLite database per country, with four tables:
 | `places` | One row per place (fields below). `categories`, `tags` and `sources` are JSON arrays: read them with `json_each()`. |
 | `photos` | At most one photo per place (`place_id`), with its author and licence. |
 | `place_search` | Full-text search (FTS4) over `name`, `description` and `summary`; its `rowid` is the place's `rowid`. |
-| `meta` | `key`/`value`: `country`, `built`, `places`, `photos`, `schema`, `credits`, and `text_license` and `text_license_url`: the licence of every summary (CC BY-SA 4.0). |
+| `meta` | `key`/`value`: `country`, `built`, `places`, `photos`, `schema`, `credits`, and `text_license` and `text_license_url`: the licence of every summary (CC BY-SA 4.0). `coordinate_checks` (JSON) lists the places whose Wikipedia and Wikidata points lie more than 25 km apart with nothing to tell which is right. |
 
 ```sql
 -- forts in Dhaka division, best known first, with their photo

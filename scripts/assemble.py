@@ -221,6 +221,7 @@ def select(
                 # km between Wikipedia's and Wikidata's points when neither could be
                 # ruled out: for the build log, to fix by hand
                 "coord_doubt": apart,
+                "coord_wikidata": wd_point if apart else None,
                 "sites": info.get("sites", 0),
                 # Wikidata's photos, for a page whose own photo is missing or not free
                 "wd_image": commons_name(info.get("image")),

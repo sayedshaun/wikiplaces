@@ -21,13 +21,21 @@ latest, complete set until the new one is finished.
             python3 -I scripts/publish.py finish --current cur --previous prev \
                 --release release --countries "bd np" [--complete]
 
+  issue   the body of the "Coordinates to check" issue, from the month's
+          coordinates-to-check.csv: the most popular places first.
+            python3 -I scripts/publish.py issue --csv release/coordinates-to-check.csv \
+                --tag snapshot-2027-01 --repo owner/name
+
 A release holds one file per country, <cc>.sqlite.gz: its places and photos in one
 SQLite database (see scripts/sqlite_db.py), whose meta table says when it was built,
 its counts and its credits. index.json lists every country: when it was built, its
-counts, and its database's name, size and sha256.
+counts, and its database's name, size and sha256. coordinates-to-check.csv lists, for
+every country, the places whose Wikipedia and Wikidata points disagree and that the
+build could not settle: to fix by hand in fixes/<cc>.json.
 """
 
 import argparse
+import csv
 import datetime
 import gzip
 import hashlib
@@ -84,6 +92,101 @@ def describe(path: pathlib.Path) -> dict:
         "bytes": len(data),
         "sha256": hashlib.sha256(data).hexdigest(),
     }
+
+
+# the columns of coordinates-to-check.csv
+CHECK_COLUMNS = [
+    "country",
+    "id",
+    "name",
+    "popularity",
+    "km_apart",
+    "latitude",
+    "longitude",
+    "wikidata_latitude",
+    "wikidata_longitude",
+]
+CHECKS_FILE = "coordinates-to-check.csv"
+# how many places the issue lists
+ISSUE_ROWS = 100
+
+
+def coordinate_checks(path: pathlib.Path) -> list[dict]:
+    """A released database's places to check by hand (none in older builds)."""
+    with tempfile.TemporaryDirectory() as tmp:
+        db = pathlib.Path(tmp) / "db.sqlite"
+        db.write_bytes(gzip.decompress(path.read_bytes()))
+        con = sqlite3.connect(db)
+        try:
+            row = con.execute(
+                "SELECT value FROM meta WHERE key = 'coordinate_checks'"
+            ).fetchone()
+            country = con.execute(
+                "SELECT value FROM meta WHERE key = 'country'"
+            ).fetchone()
+        finally:
+            con.close()
+    if not row:
+        return []
+    return [{"country": country[0], **c} for c in json.loads(row[0])]
+
+
+def write_checks(rows: list[dict], path: pathlib.Path) -> None:
+    """coordinates-to-check.csv: the most popular first, then the furthest apart."""
+    rows = sorted(
+        rows, key=lambda r: (-r["popularity"], -r["km_apart"], r["country"], r["id"])
+    )
+    with path.open("w", newline="") as f:
+        out = csv.DictWriter(f, CHECK_COLUMNS, extrasaction="ignore")
+        out.writeheader()
+        out.writerows(rows)
+
+
+def issue_body(
+    csv_path: pathlib.Path, tag: str, repo: str, top: int = ISSUE_ROWS
+) -> str:
+    """The "Coordinates to check" issue: how to fix, then the first rows of the CSV."""
+    with csv_path.open(newline="") as f:
+        rows = list(csv.DictReader(f))
+    url = f"https://github.com/{repo}/releases/download/{tag}/{CHECKS_FILE}"
+    lines = [
+        (
+            f"**{len(rows)} places** in `{tag}` whose Wikipedia and Wikidata "
+            "coordinates lie more than 25 km apart, where the build could not tell "
+            f"which is right. All of them: [{CHECKS_FILE}]({url}). This issue is "
+            "rewritten by every monthly build."
+        ),
+        "",
+        (
+            "To fix one: find where the place really is (its article, "
+            "OpenStreetMap), then add it to `fixes/<cc>.json` under `coordinates` as "
+            "`[longitude, latitude]`, with a note; or correct Wikipedia or Wikidata, "
+            "and the next month picks it up."
+        ),
+        "",
+    ]
+    if rows:
+        lines += [
+            f"The {min(top, len(rows))} most popular, then the furthest apart:",
+            "",
+            "| Country | Place | Popularity | Apart | Wikipedia | Wikidata |",
+            "|---|---|---|---|---|---|",
+        ]
+        for r in rows[:top]:
+            wiki, _, page = r["id"].partition("-")
+            lang = "bn" if wiki == "bnwp" else "en" if wiki == "wp" else None
+            name = r["name"].replace("|", "\\|")
+            link = (
+                f"[{name}](https://{lang}.wikipedia.org/?curid={page})"
+                if lang
+                else name
+            )
+            lines.append(
+                f"| {r['country']} | {link} `{r['id']}` | {r['popularity']} | "
+                f"{r['km_apart']} km | {r['latitude']}, {r['longitude']} | "
+                f"{r['wikidata_latitude']}, {r['wikidata_longitude']} |"
+            )
+    return "\n".join(lines) + "\n"
 
 
 def released_places(prev: pathlib.Path, cc: str) -> int | None:
@@ -152,17 +255,21 @@ def finish(
     release.mkdir(parents=True, exist_ok=True)
     versions: dict[str, dict] = {}
     state: dict[str, str] = {}
+    checks: list[dict] = []
     for f in sorted(current.glob("??.sqlite.gz")) if current.exists() else []:
         versions[f.name[:2]], state[f.name[:2]] = describe(f), "built"
+        checks += coordinate_checks(f)
     for cc in countries:
         if cc in state:
             continue
         if complete and (prev / db_name(cc)).exists():
             shutil.copy(prev / db_name(cc), release / db_name(cc))
             versions[cc] = describe(release / db_name(cc))
+            checks += coordinate_checks(release / db_name(cc))
             state[cc] = "carried"
         else:
             state[cc] = "missing"
+    write_checks(checks, release / CHECKS_FILE)
 
     index = {
         "format": FORMAT,
@@ -243,7 +350,15 @@ def main() -> int:
         "--countries", required=True, help="every wanted country, space separated"
     )
     f.add_argument("--complete", action="store_true")
+    i = sub.add_parser("issue", help="the Coordinates to check issue, from the CSV")
+    i.add_argument("--csv", default=f"release/{CHECKS_FILE}")
+    i.add_argument("--tag", required=True)
+    i.add_argument("--repo", required=True, help="owner/name")
     args = ap.parse_args()
+
+    if args.step == "issue":
+        sys.stdout.write(issue_body(pathlib.Path(args.csv), args.tag, args.repo))
+        return 0
 
     if args.step == "stage":
         result = stage(
