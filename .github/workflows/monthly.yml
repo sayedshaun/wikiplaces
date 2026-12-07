@@ -8,6 +8,9 @@
 # - The month's release is a pre-release while it is built; the previous month's stays the latest, complete set. When every country
 #   is in, or on the 10th at the latest, the month is finished: a country still without this month's files keeps last month's, and
 #   the release becomes the latest. The very first month has nothing to fall back on, so it carries on until every country is in.
+# - A country a run was asked for but could not build (a Wikimedia outage: a build gives up after waiting 45 minutes in all for busy
+#   servers) goes into the release's retry.json, and the next daily run builds it again, up to 3 runs in a row; also once the month
+#   is finished, so a country rebuilt by hand that failed is not left behind.
 #
 # Which countries: the repository variable COUNTRIES (Settings → Secrets and variables → Actions → Variables), space separated, or
 # "all"; unset means all. A run started by hand (Actions → Monthly build → Run workflow) can name countries to build again even when
@@ -47,6 +50,7 @@ jobs:
       tag: ${{ steps.plan.outputs.tag }}
       countries: ${{ steps.plan.outputs.countries }}
       all: ${{ steps.plan.outputs.all }}
+      since: ${{ steps.plan.outputs.since }}
     steps:
       - uses: actions/checkout@v7
       # GitHub turns off a public repository's scheduled workflows after 60 days without a commit. The run needs no commits, so
@@ -65,6 +69,9 @@ jobs:
             echo "created $tag"
           fi
           gh release view "$tag" --json isPrerelease,assets > release.json
+          # the countries earlier runs could not build (see publish.py retry)
+          gh release download "$tag" --pattern retry.json 2> /dev/null || echo "{}" > retry.json
+          echo "since=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_OUTPUT"
           python3 - "$tag" >> "$GITHUB_OUTPUT" <<'EOF'
           import json, os, sys
           known = [c["code"].lower() for c in json.load(open("config/countries.json")) if c.get("areas", True)]
@@ -77,6 +84,8 @@ jobs:
           rel = json.load(open("release.json"))
           have = {a["name"][:2] for a in rel["assets"] if a["name"].endswith(".sqlite.gz")}
           todo = again or ([c for c in wanted if c not in have] if rel["isPrerelease"] else [])
+          if not again:
+              todo += [c for c in json.load(open("retry.json")) if c in known and c not in todo]
           print(f"have {len(have)}, wanted {len(wanted)}, to build {len(todo)}: {' '.join(todo)}", file=sys.stderr)
           print(f"tag={sys.argv[1]}")
           print("countries=" + json.dumps(todo))
@@ -139,6 +148,7 @@ jobs:
           TAG: ${{ needs.plan.outputs.tag }}
           ALL: ${{ needs.plan.outputs.all }}
           BUILT: ${{ needs.plan.outputs.countries }}
+          SINCE: ${{ needs.plan.outputs.since }}
         run: |
           building=$(gh release view "$TAG" --json isPrerelease --jq .isPrerelease)
           if [ "$building" != "true" ] && [ "$BUILT" = "[]" ]; then
@@ -162,6 +172,11 @@ jobs:
             gh release download --dir prev --pattern '*.sqlite.gz' 2> /dev/null || true
           fi
           python3 -I scripts/publish.py finish --current cur --previous prev --release release --countries "$ALL" $complete
+          # what this run could not build, for the next daily run
+          mkdir -p old
+          gh release download "$TAG" --dir old --pattern retry.json 2> /dev/null || true
+          python3 -I scripts/publish.py retry --current cur --requested "$(echo "$BUILT" | python3 -c 'import json,sys; print(" ".join(json.load(sys.stdin)))')" \
+            --since "$SINCE" --previous-file old/retry.json --out release/retry.json
           gh release upload "$TAG" release/* --clobber
           if [ "$building" = "true" ] && [ -n "$complete" ]; then
             gh release edit "$TAG" --prerelease=false --latest --title "Places snapshot ${TAG#snapshot-}" --notes-file release/notes.md

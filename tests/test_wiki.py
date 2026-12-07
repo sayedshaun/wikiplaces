@@ -74,6 +74,18 @@ class WaitTest(unittest.TestCase):
         ):
             w.get("https://example.org/w/api.php")
 
+    def test_budget_runs_out_across_requests(self):
+        w = wiki.Wiki(pause=0, patience=1000, budget=10, log=lambda *_: None)
+        with (
+            mock.patch(
+                "urllib.request.urlopen", answers(BUSY, {"query": {}}, BUSY, BUSY)
+            ),
+            mock.patch("time.sleep"),
+        ):
+            w.get("https://example.org/w/api.php")
+            with self.assertRaisesRegex(RuntimeError, "in all"):
+                w.get("https://example.org/w/api.php")
+
 
 @mock.patch.dict("os.environ", {"WIKIPLACES_CONTACT": "test"})
 class WikidataTest(unittest.TestCase):

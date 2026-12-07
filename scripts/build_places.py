@@ -379,6 +379,8 @@ def main() -> int:
             if (now - built).total_seconds() < args.skip_days * 86400:
                 skipped.append(code)
                 continue
+        # each country has the whole budget for waiting on busy servers
+        w.busy = 0.0
         try:
             (done if build_country(code, args, w) else empty).append(code)
         except KeyboardInterrupt:

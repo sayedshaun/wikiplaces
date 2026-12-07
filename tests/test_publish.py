@@ -187,6 +187,22 @@ class PublishTest(unittest.TestCase):
             ("np.sqlite.gz", 30, len(data), hashlib.sha256(data).hexdigest()),
         )
 
+    def test_retry_lists_what_this_run_did_not_build(self):
+        released(self.cur, "bd", 10)  # built 2026-12-01T00:00:00Z
+        released(self.cur, "np", 10)
+        todo = publish.retry(
+            self.cur,
+            ["bd", "np", "in", "jp"],
+            "2026-11-30T00:00:00Z",
+            {"in": 1, "jp": 3, "pk": 2, "bd": 1},
+        )
+        # bd and np built; in fails again; jp has had its tries; pk was not tried
+        self.assertEqual(todo, {"in": 2, "pk": 2})
+        # np's database is older than the run: not built by it
+        self.assertEqual(
+            publish.retry(self.cur, ["np"], "2026-12-02T00:00:00Z", {}), {"np": 1}
+        )
+
     def test_finish_gathers_the_coordinates_to_check(self):
         released(self.cur, "bd", 10, [check(1, 3, 40), check(2, 5, 30)])
         # built before the checks were kept: none

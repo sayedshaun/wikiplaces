@@ -21,6 +21,13 @@ latest, complete set until the new one is finished.
             python3 -I scripts/publish.py finish --current cur --previous prev \
                 --release release --countries "bd np" [--complete]
 
+  retry   which countries the run was asked to build but did not (a Wikimedia
+          outage, a refused build): retry.json in the release, which the next daily
+          run builds again, each country up to MAX_TRIES times.
+            python3 -I scripts/publish.py retry --current cur --requested "bd np" \
+                --since 2027-01-01T03:00:00Z --previous-file old/retry.json \
+                --out release/retry.json
+
   issue   the body of the "Coordinates to check" issue, from the month's
           coordinates-to-check.csv: the most popular places first.
             python3 -I scripts/publish.py issue --csv release/coordinates-to-check.csv \
@@ -109,6 +116,31 @@ CHECK_COLUMNS = [
 CHECKS_FILE = "coordinates-to-check.csv"
 # how many places the issue lists
 ISSUE_ROWS = 100
+# how many runs in a row may fail to build a country before the daily run stops trying
+MAX_TRIES = 3
+
+
+def retry(
+    current: pathlib.Path,
+    requested: list[str],
+    since: str,
+    previous: dict[str, int],
+    max_tries: int = MAX_TRIES,
+) -> dict[str, int]:
+    """
+    The countries to build again and how many runs have failed each: those this run
+    was asked to build whose database in the release (current/) is missing or older
+    than the run (`since`), on top of the earlier list's countries this run did not
+    try. A country is dropped once built, or after max_tries failed runs.
+    """
+    out = {cc: n for cc, n in previous.items() if cc not in requested}
+    for cc in requested:
+        f = current / db_name(cc)
+        if f.exists() and describe(f)["built"] >= since:
+            continue
+        if previous.get(cc, 0) + 1 <= max_tries:
+            out[cc] = previous.get(cc, 0) + 1
+    return dict(sorted(out.items()))
 
 
 def coordinate_checks(path: pathlib.Path) -> list[dict]:
@@ -350,12 +382,31 @@ def main() -> int:
         "--countries", required=True, help="every wanted country, space separated"
     )
     f.add_argument("--complete", action="store_true")
+    r = sub.add_parser("retry", help="the countries the next daily run builds again")
+    r.add_argument("--current", default="cur")
+    r.add_argument("--requested", required=True, help="this run's countries")
+    r.add_argument("--since", required=True, help="when this run began (UTC, ISO)")
+    r.add_argument("--previous-file", default="", help="the release's retry.json")
+    r.add_argument("--out", default="release/retry.json")
     i = sub.add_parser("issue", help="the Coordinates to check issue, from the CSV")
     i.add_argument("--csv", default=f"release/{CHECKS_FILE}")
     i.add_argument("--tag", required=True)
     i.add_argument("--repo", required=True, help="owner/name")
     args = ap.parse_args()
 
+    if args.step == "retry":
+        old = pathlib.Path(args.previous_file) if args.previous_file else None
+        todo = retry(
+            pathlib.Path(args.current),
+            args.requested.lower().split(),
+            args.since,
+            json.loads(old.read_text()) if old and old.exists() else {},
+        )
+        out = pathlib.Path(args.out)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(json.dumps(todo, indent=1) + "\n")
+        print(f"to build again: {todo or 'none'}")
+        return 0
     if args.step == "issue":
         sys.stdout.write(issue_body(pathlib.Path(args.csv), args.tag, args.repo))
         return 0
