@@ -187,6 +187,24 @@ class PublishTest(unittest.TestCase):
             ("np.sqlite.gz", 30, len(data), hashlib.sha256(data).hexdigest()),
         )
 
+    def test_reindex_changes_only_the_rebuilt_country(self):
+        released(self.cur, "bd", 100)
+        released(self.cur, "np", 30)
+        publish.finish(self.cur, self.prev, self.cur, ["bd", "np"], True)
+        before = json.loads((self.cur / "index.json").read_text())
+        released(self.rel, "bd", 120)
+        out = self.rel.parent / "idx" / "index.json"
+        publish.reindex("bd", self.cur / "index.json", self.rel, out)
+        after = json.loads(out.read_text())
+        data = (self.rel / "bd.sqlite.gz").read_bytes()
+        bd = after["countries"]["bd"]
+        self.assertEqual(
+            (bd["places"], bd["bytes"], bd["sha256"]),
+            (120, len(data), hashlib.sha256(data).hexdigest()),
+        )
+        self.assertEqual(after["countries"]["np"], before["countries"]["np"])
+        self.assertEqual((after["format"], after["complete"]), (before["format"], True))
+
     def test_retry_lists_what_this_run_did_not_build(self):
         released(self.cur, "bd", 10)  # built 2026-12-01T00:00:00Z
         released(self.cur, "np", 10)
