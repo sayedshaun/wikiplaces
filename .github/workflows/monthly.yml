@@ -4,7 +4,8 @@
 #   that is every country; on the other days only what is left, so a run that stopped (a time limit, a cancelled run, a Wikimedia
 #   outage) carries on from where it was. A day with nothing left ends in a minute.
 # - Each country goes into the release as soon as it is built (scripts/publish.py stage): one SQLite database, <cc>.sqlite.gz, that
-#   holds its places, photos, counts and credits. Nothing built is lost. index.json, written as the run ends, lists them all.
+#   holds its places, photos, counts and credits. Nothing built is lost. index.json, written as the run ends, lists them all;
+#   a country built again into a finished release (the latest, which phones read) also updates its entry at once.
 # - The month's release is a pre-release while it is built; the previous month's stays the latest, complete set. When every country
 #   is in, or on the 10th at the latest, the month is finished: a country still without this month's files keeps last month's, and
 #   the release becomes the latest. The very first month has nothing to fall back on, so it carries on until every country is in.
@@ -131,6 +132,14 @@ jobs:
           # <cc>.sqlite.gz
           if ls release/* > /dev/null 2>&1; then
             gh release upload "$TAG" release/* --clobber
+            # a finished release is the latest, which phones read: its index must name the new file at once, not when the run
+            # ends (finish rewrites the whole index then). Two countries may do this at the same time; finish settles it.
+            if [ "$(gh release view "$TAG" --json isPrerelease --jq .isPrerelease)" != "true" ]; then
+              mkdir -p cur
+              gh release download "$TAG" --dir cur --pattern index.json --clobber
+              python3 -I scripts/publish.py reindex "$CC" --index cur/index.json --release release --out idx/index.json
+              gh release upload "$TAG" idx/index.json --clobber
+            fi
           fi
 
   finish:

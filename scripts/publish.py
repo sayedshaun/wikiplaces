@@ -21,6 +21,14 @@ latest, complete set until the new one is finished.
             python3 -I scripts/publish.py finish --current cur --previous prev \
                 --release release --countries "bd np" [--complete]
 
+  reindex one country, right after its database replaced the one in a finished release
+          (the latest): the release's index.json (cur/) with that country's entry
+          made from the new database, so phones never get a file the index does not
+          match for longer than the two uploads take. A release still being built
+          needs none: no phone reads it until finish writes its whole index.
+            python3 -I scripts/publish.py reindex bd --index cur/index.json \
+                --release release --out idx/index.json
+
   retry   which countries the run was asked to build but did not (a Wikimedia
           outage, a refused build): retry.json in the release, which the next daily
           run builds again, each country up to MAX_TRIES times.
@@ -271,6 +279,27 @@ def stage(
     return "new" if old else "first"
 
 
+def reindex(
+    cc: str, index_file: pathlib.Path, release: pathlib.Path, out: pathlib.Path
+) -> dict:
+    """
+    The finished release's index with `cc`'s entry made from its new database in
+    `release`, written to `out`. The other countries' entries are kept as they are.
+    """
+    index = json.loads(index_file.read_text())
+    entry = describe(release / db_name(cc))
+    index.setdefault("countries", {})[cc] = {
+        k: v for k, v in entry.items() if k != "country"
+    }
+    index["countries"] = dict(sorted(index["countries"].items()))
+    index["updated"] = datetime.datetime.now(datetime.UTC).strftime(
+        "%Y-%m-%dT%H:%M:%SZ"
+    )
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(json.dumps(index, ensure_ascii=False, indent=1) + "\n")
+    return index
+
+
 def finish(
     current: pathlib.Path,
     prev: pathlib.Path,
@@ -382,6 +411,11 @@ def main() -> int:
         "--countries", required=True, help="every wanted country, space separated"
     )
     f.add_argument("--complete", action="store_true")
+    x = sub.add_parser("reindex", help="a finished release's index, one country new")
+    x.add_argument("country")
+    x.add_argument("--index", required=True, help="the release's index.json")
+    x.add_argument("--release", default="release")
+    x.add_argument("--out", required=True)
     r = sub.add_parser("retry", help="the countries the next daily run builds again")
     r.add_argument("--current", default="cur")
     r.add_argument("--requested", required=True, help="this run's countries")
@@ -406,6 +440,16 @@ def main() -> int:
         out.parent.mkdir(parents=True, exist_ok=True)
         out.write_text(json.dumps(todo, indent=1) + "\n")
         print(f"to build again: {todo or 'none'}")
+        return 0
+    if args.step == "reindex":
+        cc = args.country.lower()
+        reindex(
+            cc,
+            pathlib.Path(args.index),
+            pathlib.Path(args.release),
+            pathlib.Path(args.out),
+        )
+        print(f"{cc}: index.json updated")
         return 0
     if args.step == "issue":
         sys.stdout.write(issue_body(pathlib.Path(args.csv), args.tag, args.repo))
