@@ -399,6 +399,8 @@ def wikidata(w: Wiki, qids: list[str]) -> dict[str, dict]:
                     "value"
                 ),
                 "coord": coord,
+                # the English page's title, if there is one
+                "enwiki": ((e.get("sitelinks") or {}).get("enwiki") or {}).get("title"),
                 "image": best_value(e, "P18"),
                 # last-resort photos: inside (P5775), at night (P3451)
                 "views": [
@@ -413,6 +415,18 @@ def wikidata(w: Wiki, qids: list[str]) -> dict[str, dict]:
     codes = country_codes(w, sorted({c for cs in in_country.values() for c in cs}))
     for qid, cs in in_country.items():
         out[qid]["countries"] = sorted({codes[c] for c in cs if c in codes})
+    return out
+
+
+def page_ids(w: Wiki, lang: str, titles: list[str]) -> dict[str, int]:
+    """Each page's id, by its title (as Wikidata's links give it)."""
+    out: dict[str, int] = {}
+    for batch in chunks(titles, 50):
+        pages, lists = w.query(api(lang), titles="|".join(batch))
+        back = {n["to"]: n["from"] for n in lists.get("normalized", [])}
+        for p in pages:
+            if "pageid" in p and not p.get("missing"):
+                out[back.get(p["title"], p["title"])] = p["pageid"]
     return out
 
 

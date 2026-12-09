@@ -247,6 +247,29 @@ class SelectTest(unittest.TestCase):
             ],
         )
 
+    def test_local_page_takes_its_english_pages_id(self):
+        # the English page was not found under the types, but Wikidata knows it: the
+        # place keeps the id the English page gives it, and a fix written for the
+        # local page's own id still applies
+        records = [
+            page(8, "বায়তুল মোকাররম", wiki="bn", qid="Q1"),
+            page(9, "চিম্বুক পাহাড়", wiki="bn", qid="Q2"),
+        ]
+        wd = {
+            "Q1": {"label": "Baitul Mukarram", "en_pageid": 1345138},
+            "Q2": {"label": "Chimbuk hill"},
+        }
+        kept = select(
+            records, wd, fixes={"rename": {"bnwp-8": "Baitul Mukarram Mosque"}}
+        )
+        self.assertEqual(
+            [(r["id"], r["name"], r["wiki"], r["pageid"]) for r in kept],
+            [
+                ("wp-1345138", "Baitul Mukarram Mosque", "bn", 8),
+                ("bnwp-9", "Chimbuk hill", "bn", 9),
+            ],
+        )
+
     def test_fixes(self):
         records = [
             page(1, "Hidden"),

@@ -177,6 +177,19 @@ def build_country(code: str, args, w: wiki.Wiki) -> dict | None:
     # only in another language, and how many Wikipedias have a page on each place (to
     # rank them)
     wd = wiki.wikidata(w, [r["qid"] for r in records if r.get("qid")])
+    # a page in another language whose item has an English page takes that page's id
+    # (assemble.place_id), so the place keeps the id an English page gave it
+    en_titles = sorted(
+        {
+            wd[r["qid"]]["enwiki"]
+            for r in records
+            if r["wiki"] != "en" and wd.get(r.get("qid"), {}).get("enwiki")
+        }
+    )
+    en_ids = wiki.page_ids(w, "en", en_titles)
+    for info in wd.values():
+        if info.get("enwiki") in en_ids:
+            info["en_pageid"] = en_ids[info["enwiki"]]
     # this country and the states it belongs to: Wikidata places Réunion's sights in
     # France
     ours = wiki.sovereigns(w, code)
