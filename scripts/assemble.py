@@ -29,12 +29,19 @@ DISAGREE_KM = 25.0
 MISREAD_KM = 5.0
 
 
-def place_id(r: dict) -> str:
+def place_id(r: dict, info: dict | None = None) -> str:
     """
-    English pages are "wp-<page id>", stable while the page lives; other languages get
-    their own prefix ("bnwp-<page id>").
+    English pages are "wp-<page id>", stable while the page lives. A page in another
+    language whose Wikidata item has an English page takes that page's id too
+    (`info["en_pageid"]`), so a place keeps one id whichever page found it: the app's
+    saved places, trips and visits name it by it. Other pages get their language's
+    prefix ("bnwp-<page id>").
     """
-    return f"wp-{r['pageid']}" if r["wiki"] == "en" else f"{r['wiki']}wp-{r['pageid']}"
+    if r["wiki"] == "en":
+        return f"wp-{r['pageid']}"
+    if info and info.get("en_pageid"):
+        return f"wp-{info['en_pageid']}"
+    return f"{r['wiki']}wp-{r['pageid']}"
 
 
 def belongs(
@@ -173,11 +180,13 @@ def select(
     ids: set[str] = set()
     qids: set[str] = set()
     for r in records:
-        rid = place_id(r)
         q = r.get("qid")
-        if rid in ids or (q and q in qids) or rid in hide or (q and q in hide):
-            continue
         info = wd.get(q, {}) if q else {}
+        rid = place_id(r, info)
+        # fixes written for the page's own id ("bnwp-…") still apply
+        own = place_id(r)
+        if rid in ids or (q and q in qids) or {rid, own, q} & hide:
+            continue
         english = r["wiki"] == "en"
         name = r["title"] if english else info.get("label")
         # a local page's own description is in its own language: only an English one is
@@ -194,7 +203,7 @@ def select(
         chosen, source, apart = choose_point(
             point(r.get("lat"), r.get("lon")), wd_point, territory
         )
-        fixed = moved.get(rid) or (moved.get(q) if q else None)
+        fixed = moved.get(rid) or moved.get(own) or (moved.get(q) if q else None)
         if fixed:
             chosen, source, apart = (fixed[1], fixed[0]), "fixed", None
         if not chosen:
@@ -213,7 +222,10 @@ def select(
             {
                 **r,
                 "id": rid,
-                "name": rename.get(rid) or (rename.get(q) if q else None) or name,
+                "name": rename.get(rid)
+                or rename.get(own)
+                or (rename.get(q) if q else None)
+                or name,
                 "desc_en": desc,
                 "lat": lat,
                 "lon": lon,
