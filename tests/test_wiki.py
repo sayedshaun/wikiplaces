@@ -1,11 +1,13 @@
 """Tests of the request loop (no network):  python3 -I -m unittest discover -s tests"""
 
 import gzip
+import http.client
 import io
 import json
 import pathlib
 import sys
 import unittest
+import urllib.error
 import urllib.parse
 from unittest import mock
 
@@ -167,6 +169,84 @@ class WikidataTest(unittest.TestCase):
         ):
             got = wiki.sovereigns(wiki.Wiki(log=lambda _: None), "re")
         self.assertEqual(got, ["RE", "FR"])
+
+
+def sparql_rows(*rows):
+    """A SPARQL JSON answer: items as addresses, the rest as literals."""
+
+    def value(v):
+        if v.startswith("Q"):
+            return {"type": "uri", "value": wiki.ENTITY + v}
+        if v.startswith("http"):
+            return {"type": "uri", "value": v}
+        return {"type": "literal", "value": v}
+
+    return {
+        "results": {"bindings": [{k: value(v) for k, v in r.items()} for r in rows]}
+    }
+
+
+@mock.patch.dict("os.environ", {"WIKIPLACES_CONTACT": "test"})
+class SightsTest(unittest.TestCase):
+    def test_each_place_once_in_the_first_language_the_best_known_first(self):
+        en = "https://en.wikipedia.org/wiki/Kinkaku-ji"
+        ja = "https://ja.wikipedia.org/wiki/%E9%B9%BF%E8%8B%91%E5%AF%BA"
+        only_ja = "https://ja.wikipedia.org/wiki/Some_Shrine"
+        answer = sparql_rows(
+            {"item": "Q2", "root": "Q1370598", "a": only_ja, "n": "3"},
+            {"item": "Q1", "root": "Q358", "a": ja, "n": "40"},
+            {"item": "Q1", "root": "Q1370598", "a": en, "n": "40"},
+        )
+        with (
+            mock.patch("urllib.request.urlopen", answers(answer)),
+            mock.patch("time.sleep"),
+        ):
+            got = wiki.sights(
+                wiki.Wiki(log=lambda _: None),
+                ["Q17"],
+                ["Q1370598", "Q358"],
+                ["en", "ja"],
+                2,
+                "Q358",
+            )
+        self.assertEqual(
+            got,
+            [
+                {
+                    "qid": "Q1",
+                    "roots": ["Q1370598", "Q358"],
+                    "sites": 40,
+                    "lang": "en",
+                    "title": "Kinkaku-ji",
+                },
+                {
+                    "qid": "Q2",
+                    "roots": ["Q1370598"],
+                    "sites": 3,
+                    "lang": "ja",
+                    "title": "Some Shrine",
+                },
+            ],
+        )
+
+    def test_a_busy_query_server_is_asked_again(self):
+        self.asked_again(urllib.error.HTTPError("u", 503, "busy", {}, None))
+
+    def test_an_answer_cut_off_part_way_is_asked_again(self):
+        self.asked_again(http.client.IncompleteRead(b"x" * 100))
+
+    def asked_again(self, failure):
+        calls = iter([failure, Answer(sparql_rows({"c": "Q5", "root": "Q6"}))])
+
+        def urlopen(*a, **k):
+            got = next(calls)
+            if isinstance(got, Exception):
+                raise got
+            return got
+
+        with mock.patch("urllib.request.urlopen", urlopen), mock.patch("time.sleep"):
+            got = wiki.class_roots(wiki.Wiki(log=lambda _: None), ["Q5"], ["Q6"])
+        self.assertEqual(got, {"Q5": {"Q6"}})
 
 
 if __name__ == "__main__":

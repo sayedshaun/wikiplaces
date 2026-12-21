@@ -8,6 +8,7 @@ be slow but must never be rude to a shared public service.
 """
 
 import gzip
+import http.client
 import json
 import os
 import time
@@ -35,6 +36,16 @@ def user_agent() -> str:
 
 
 WIKIDATA = "https://www.wikidata.org/w/api.php"
+ENTITY = "http://www.wikidata.org/entity/"
+# QLever's copy of Wikidata: it answers a whole country's sights in a minute, where the
+# Wikidata Query Service times out (Japan's 30,000 shrines and temples)
+QLEVER = "https://qlever.dev/api/wikidata"
+SPARQL_PREFIXES = """\
+PREFIX wd: <http://www.wikidata.org/entity/>
+PREFIX wdt: <http://www.wikidata.org/prop/direct/>
+PREFIX schema: <http://schema.org/>
+PREFIX wikibase: <http://wikiba.se/ontology#>
+"""
 MAX_URL = (
     1800  # characters of query string sent in a URL; longer ones go as a POST body
 )
@@ -136,7 +147,13 @@ class Wiki:
                     wait = min(wait * 2, 300)
                     continue
                 raise
-            except (urllib.error.URLError, TimeoutError, ConnectionError) as e:
+            except (
+                urllib.error.URLError,
+                http.client.HTTPException,
+                TimeoutError,
+                ConnectionError,
+            ) as e:
+                # HTTPException: IncompleteRead, a connection dropped part way
                 self.log(f"  network error ({e}), waiting {wait:.0f} s")
                 time.sleep(wait)
                 wait = min(wait * 2, 300)
@@ -190,6 +207,69 @@ class Wiki:
                     f"{endpoint}: {error.get('code')}: {error.get('info')}"
                 )
             return data
+        raise RuntimeError(f"{endpoint}: no answer after {self.tries} tries")
+
+    def sparql(self, query: str, endpoint: str = QLEVER) -> list[dict[str, str]]:
+        """
+        The rows of a SPARQL query (PREFIXES added), each value as a plain string: an
+        item's id ("Q17") rather than its address, other values as they are. Tried again
+        after a pause when the server is busy or the network fails.
+        """
+        body = urllib.parse.urlencode({"query": SPARQL_PREFIXES + query}).encode()
+        wait = 5.0
+        for _ in range(self.tries):
+            time.sleep(self.pause)
+            self.calls += 1
+            req = urllib.request.Request(
+                endpoint,
+                data=body,
+                headers={
+                    "User-Agent": user_agent(),
+                    "Accept": "application/sparql-results+json",
+                    "Accept-Encoding": "gzip",
+                },
+            )
+            try:
+                with urllib.request.urlopen(req, timeout=300) as r:
+                    raw = r.read()
+                    if r.headers.get("Content-Encoding") == "gzip":
+                        raw = gzip.decompress(raw)
+                    data = json.loads(raw)
+            except urllib.error.HTTPError as e:
+                if e.code == 429 or e.code >= 500:
+                    asked = e.headers.get("Retry-After", "")
+                    delay = float(asked) if asked.isdigit() else wait
+                    self.log(
+                        f"  {e.code} from {urllib.parse.urlsplit(endpoint).netloc}, "
+                        f"waiting {delay:.0f} s"
+                    )
+                    time.sleep(delay)
+                    wait = min(wait * 2, 300)
+                    continue
+                raise RuntimeError(
+                    f"{endpoint}: {e.code}: {e.read()[:500].decode(errors='replace')}"
+                ) from e
+            except (
+                urllib.error.URLError,
+                http.client.HTTPException,
+                TimeoutError,
+                ConnectionError,
+                ValueError,
+            ) as e:
+                # ValueError, IncompleteRead: an answer cut off part way
+                self.log(f"  {endpoint}: {e}, waiting {wait:.0f} s")
+                time.sleep(wait)
+                wait = min(wait * 2, 300)
+                continue
+            return [
+                {
+                    k: v["value"].removeprefix(ENTITY)
+                    if v.get("type") == "uri"
+                    else v["value"]
+                    for k, v in row.items()
+                }
+                for row in data["results"]["bindings"]
+            ]
         raise RuntimeError(f"{endpoint}: no answer after {self.tries} tries")
 
     def query(self, endpoint: str, **params) -> tuple[list[dict], dict[str, list]]:
@@ -353,7 +433,8 @@ def wikidata(w: Wiki, qids: list[str]) -> dict[str, dict]:
     """
     English label and description, coordinates (P625), photos (P18, else inside or at
     night: file names on Wikimedia Commons), the countries it is in (P17, as two-letter
-    codes) and how many Wikipedias have a page on it, of each Wikidata item.
+    codes), what it is (P31), whether it has a heritage designation (P1435) and how
+    many Wikipedias have a page on it, of each Wikidata item.
     """
     out: dict[str, dict] = {}
     in_country: dict[str, list[str]] = {}
@@ -406,6 +487,24 @@ def wikidata(w: Wiki, qids: list[str]) -> dict[str, dict]:
                 "views": [
                     v for v in (best_value(e, "P5775"), best_value(e, "P3451")) if v
                 ],
+                # what it is (P31): a shop or a port is no sight
+                "classes": [
+                    v["id"]
+                    for claim in (e.get("claims") or {}).get("P31", [])
+                    if claim.get("rank") != "deprecated"
+                    and isinstance(
+                        v := ((claim.get("mainsnak") or {}).get("datavalue") or {}).get(
+                            "value"
+                        ),
+                        dict,
+                    )
+                    and v.get("id")
+                ],
+                # a heritage designation (P1435): kept whatever it is
+                "heritage": any(
+                    c.get("rank") != "deprecated"
+                    for c in (e.get("claims") or {}).get("P1435", [])
+                ),
                 "sites": sum(
                     1
                     for site in e.get("sitelinks") or {}
@@ -442,12 +541,8 @@ def country_codes(w: Wiki, qids: list[str]) -> dict[str, str]:
     return out
 
 
-def sovereigns(w: Wiki, code: str) -> list[str]:
-    """
-    The country's code and the codes of the states it belongs to (P17 of the item with
-    this ISO code, P297): ["RE", "FR"] for Réunion, ["BD"] for Bangladesh. Wikidata
-    places a territory's sights in its sovereign state.
-    """
+def country_items(w: Wiki, code: str) -> list[str]:
+    """The Wikidata items with this ISO code (P297): ["Q17"] for JP."""
     d = w.get(
         WIKIDATA,
         action="query",
@@ -455,7 +550,118 @@ def sovereigns(w: Wiki, code: str) -> list[str]:
         srsearch=f"haswbstatement:P297={code.upper()}",
         srlimit=5,
     )
-    items = [r["title"] for r in (d.get("query") or {}).get("search", [])]
+    return [r["title"] for r in (d.get("query") or {}).get("search", [])]
+
+
+def values(qids) -> str:
+    return " ".join(f"wd:{q}" for q in qids)
+
+
+def page_title(url: str) -> tuple[str, str]:
+    """(language, title) of a Wikipedia page's address, as Wikidata links it."""
+    host, _, path = url.partition("://")[2].partition("/wiki/")
+    return host.split(".")[0], urllib.parse.unquote(path).replace("_", " ")
+
+
+def sights(
+    w: Wiki,
+    countries: list[str],
+    roots: list[str],
+    langs: list[str],
+    min_links: int = 0,
+    heritage_root: str | None = None,
+) -> list[dict]:
+    """
+    The places Wikidata puts in one of `countries` (P17) that have coordinates, a page
+    on one of the `langs` Wikipedias and at least `min_links` sitelinks, and are an
+    instance of a subclass of one of `roots` (a Shinto shrine is a structure of
+    worship) or, when `heritage_root` is given, carry a heritage designation (P1435,
+    given that root). Each place once: its page in the first of `langs` that has one,
+    its roots in the order of `roots`, and its number of sitelinks ("sites"); the
+    places with the most sitelinks first.
+    """
+    sites = ", ".join(f"<https://{lang}.wikipedia.org/>" for lang in langs)
+    heritage = (
+        f"UNION {{ ?item wdt:P1435 ?d . BIND(wd:{heritage_root} AS ?root) }}"
+        if heritage_root
+        else ""
+    )
+    rows = w.sparql(
+        f"""SELECT DISTINCT ?item ?root ?a ?n WHERE {{
+  VALUES ?country {{ {values(countries)} }}
+  ?item wdt:P17 ?country ; wdt:P625 ?c ; wikibase:sitelinks ?n .
+  FILTER(?n >= {int(min_links)})
+  {{ VALUES ?root {{ {values(roots)} }} ?item wdt:P31/wdt:P279* ?root }} {heritage}
+  ?a schema:about ?item ; schema:isPartOf ?w .
+  FILTER(?w IN ({sites}))
+}}"""
+    )
+    order = {r: i for i, r in enumerate(roots)}
+    found: dict[str, dict] = {}
+    for row in rows:
+        lang, title = page_title(row["a"])
+        if lang not in langs:
+            continue
+        place = found.setdefault(
+            row["item"],
+            {"qid": row["item"], "roots": set(), "sites": int(row.get("n", 0))},
+        )
+        place["roots"].add(row["root"])
+        if "lang" not in place or langs.index(lang) < langs.index(place["lang"]):
+            place.update(lang=lang, title=title)
+    return sorted(
+        (
+            {**p, "roots": sorted(p["roots"], key=lambda r: order.get(r, len(order)))}
+            for p in found.values()
+        ),
+        key=lambda p: -p["sites"],
+    )
+
+
+def class_roots(w: Wiki, classes: list[str], roots: list[str]) -> dict[str, set]:
+    """Which of `roots` each class is (P279*): a souvenir shop is a shop."""
+    out: dict[str, set] = {}
+    for batch in chunks(sorted(set(classes)), 400):
+        for row in w.sparql(
+            f"""SELECT DISTINCT ?c ?root WHERE {{
+  VALUES ?c {{ {values(batch)} }}
+  VALUES ?root {{ {values(roots)} }}
+  ?c wdt:P279* ?root
+}}"""
+        ):
+            out.setdefault(row["c"], set()).add(row["root"])
+    return out
+
+
+# World Heritage Site, part of a World Heritage Site
+WORLD_HERITAGE = ("Q9259", "Q43113623")
+
+
+def world_heritage(w: Wiki, countries: list[str]) -> dict[str, str]:
+    """
+    The country's World Heritage Sites and their parts that have coordinates and an
+    English page, by item: the build checks it found them (its coverage).
+    """
+    return {
+        row["item"]: page_title(row["a"])[1]
+        for row in w.sparql(
+            f"""SELECT DISTINCT ?item ?a WHERE {{
+  VALUES ?country {{ {values(countries)} }}
+  VALUES ?d {{ {values(WORLD_HERITAGE)} }}
+  ?item wdt:P17 ?country ; wdt:P1435 ?d ; wdt:P625 ?c .
+  ?a schema:about ?item ; schema:isPartOf <https://en.wikipedia.org/> .
+}}"""
+        )
+    }
+
+
+def sovereigns(w: Wiki, code: str) -> list[str]:
+    """
+    The country's code and the codes of the states it belongs to (P17 of the item with
+    this ISO code, P297): ["RE", "FR"] for Réunion, ["BD"] for Bangladesh. Wikidata
+    places a territory's sights in its sovereign state.
+    """
+    items = country_items(w, code)
     states: set[str] = set()
     if items:
         e = w.get(WIKIDATA, action="wbgetentities", ids="|".join(items), props="claims")

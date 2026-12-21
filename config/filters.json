@@ -73,5 +73,37 @@
   "symbol",
   "diagram",
   "icon"
- ]
+ ],
+ "about_not_a_sight_classes": "What Wikidata says (P31, or a subclass of it) a place is that makes it no sight: shops, businesses, transport, schools. A place that is also a sight (a class of config/place_types.json's wikidata types) or has a heritage designation is kept. Business and company are not listed: Wikidata files onsens under business and Japan's prefectures and cities under company. Nor are towns, villages, neighbourhoods and houses: a page that a tourist category holds and Wikidata calls a village is mostly the spot itself (Jaflong, Bichnakandi), and Wikidata calls some mosques and lakes a settlement. never_a_sight_classes: no sight even when also a sight's class or a heritage place (a business park is a park, Japan an island country, a prefecture a region). Industrial zone is only not_a_sight: Wikidata files factories and shipyards under it, and World Heritage ones (Tomioka Silk Mill, Yahata Steel Works) are sights.",
+ "not_a_sight_classes": {
+  "Q213441": "shop",
+  "Q330284": "marketplace",
+  "Q11315": "shopping center",
+  "Q27686": "hotel",
+  "Q11707": "restaurant",
+  "Q22687": "bank",
+  "Q83405": "factory",
+  "Q159719": "power station",
+  "Q44782": "port",
+  "Q1248784": "airport",
+  "Q55488": "railway station",
+  "Q494829": "bus station",
+  "Q34442": "road",
+  "Q79007": "street",
+  "Q3914": "school",
+  "Q2385804": "educational institution",
+  "Q16917": "hospital",
+  "Q40357": "prison",
+  "Q483110": "stadium",
+  "Q41253": "movie theater",
+  "Q8436": "family",
+  "Q329683": "industrial zone"
+ },
+ "never_a_sight_classes": {
+  "Q338313": "business park",
+  "Q494978": "special economic zone",
+  "Q6256": "country",
+  "Q3624078": "sovereign state",
+  "Q10864048": "first-level administrative country subdivision"
+ }
 }

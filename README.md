@@ -32,8 +32,10 @@ For **227 countries and territories**, one file of places each, where every plac
 | ⭐ **Popularity** | 2 to 5, ranked within the country, so you can show what matters first |
 
 **Why not just query Wikipedia?** Its search caps each category and skips pages without coordinates. WikiPlaces reads **whole
-categories** in English *and* the country's own languages (Bangla for Bangladesh, Japanese for Japan, …). It fills missing
-coordinates from Wikidata (and settles which one is right when the two disagree), keeps only places inside the country, and drops pages that aren't places to visit. You get the result as
+categories** in English *and* the country's own languages (Bangla for Bangladesh, Japanese for Japan, …), then asks Wikidata
+for every castle, temple, museum, lake, volcano, heritage site, … in the country that those categories missed. It fills missing
+coordinates from Wikidata (and settles which one is right when the two disagree), keeps only places inside the country, and drops pages that aren't places to visit: by their words, and by what Wikidata says they are (a shop, a school, a
+station, a power plant), unless they are a listed heritage site. You get the result as
 one file, with nothing to set up and no API key.
 
 ---
@@ -142,7 +144,7 @@ WHERE place_search MATCH 'waterfall*';
 | `coordinate_source` | `fixed` | `wikipedia`, `wikidata`, or `fixed` (by `fixes/<cc>.json`). Wikipedia's point is used unless it is missing or 0, 0, or Wikidata's lies more than 25 km away and is the right one: on the land when Wikipedia's is not, or when Wikipedia's is whole degrees (`24, 90`) or minutes typed as decimals (`23.43, 90.24` for 23°43′, 90°24′, which read as minutes lands on Wikidata's). The build log lists the disagreements neither side wins, furthest apart first, to fix by hand. |
 | `category`, `categories` | `hills`, `["hills"]` | From `config/place_types.json`: `religious`, `historical`, `nature`, `hills`, `waterfall`, `beach`, … |
 | `popularity` | `4` | 2 to 5, ranked within the country (top 2.5% get 5): by how many Wikipedias have a page on the place, then by how much its English page is read. |
-| `tags` | `["Hill stations"]` | The Wikipedia categories it was found in. |
+| `tags` | `["Hill stations"]` | What it was found as: a Wikipedia category, or a kind of place Wikidata knows (`Castles`). |
 | `sources` | `[{"title": "Wikipedia", "url": "…"}]` | |
 | `wikipedia`, `wikidata` | `en:Sajek Valley`, `Q27925937` | Its page, and its Wikidata item (empty when it has none). |
 | `summary`, `summary_lang` | `Sajek Valley is a popular tourist spot …`, `en` | The page's lead section as plain text: in English when there is an English page, else in the local language. Empty when there is none. |
@@ -186,7 +188,7 @@ parks), and **Wikivoyage** for travellers' tips. They may become extra sources h
 flowchart LR
     subgraph Wikimedia
       WP["Wikipedia<br/>English + local languages"]
-      WD["Wikidata<br/>names, coordinates, links"]
+      WD["Wikidata<br/>sights by kind, names,<br/>coordinates, links"]
       CM["Commons<br/>photos and credits"]
     end
     GB["geoBoundaries<br/>districts"]
@@ -199,6 +201,10 @@ flowchart LR
 A GitHub Actions workflow runs **every day at 03:00 UTC**. It builds only what this month's release doesn't hold yet: every country
 on the 1st, and only what's left on the other days. Two countries build at a time, and each goes into the release as soon as it
 finishes. A run that stops (a time limit, a cancelled run, a Wikimedia outage) loses nothing, and the next run carries on.
+
+**Each build checks its own coverage:** it looks for the country's World Heritage Sites (and their parts) among the places it
+kept and prints which it missed (`coverage` in `out/<cc>/version.json`). Japan finds 172 of 175; the three it misses are a
+prefecture and two groups of sites spread over many places.
 
 **The data is never committed.** Git keeps every version of every file forever, so monthly data would make the repository grow
 without end. Releases hold files up to 2 GB each without counting toward the repository's size. The repository holds only code and
@@ -214,6 +220,8 @@ The build follows Wikimedia's [API etiquette](https://www.mediawiki.org/wiki/API
 - **Compressed answers** (gzip), and batches of 50 pages or items per request.
 - **`maxlag=5`:** while Wikimedia's servers are behind, the build waits as long as they ask. Only when a replica has stayed a little
   behind for two minutes (Wikidata's can for hours, seen from some data centres) does it accept up to 30 seconds of lag, for an hour.
+- **Country-wide questions to Wikidata** (every castle in Japan) go to [QLever](https://qlever.dev/wikidata), a fast public
+  copy of Wikidata's query service, a few per country, not to Wikimedia's own query service.
 - **Backs off** on "too many requests" or a server error, using `Retry-After` when given, and gives up on a country after two hours.
 
 <details>
@@ -229,9 +237,11 @@ scripts/make_countries.py       writes countries/generated.json from Wikidata: I
 scripts/publish.py              adds each built country to the month's release as <cc>.sqlite.gz; finishes the month (index.json, last month's files for the rest)
 scripts/sqlite_db.py            the database of one country: its tables, and writing and reading it
 config/countries.json           every country: code, its name as Wikipedia's categories write it, whether it has administrative areas
-config/place_types.json         the categories read in every country ("Mosques in {country}" → religious), caps, and words that mark a non-place
-config/filters.json             more words that mark a non-place, matched as whole words
-countries/default.json          extra categories and how deep each is read, for every country
+config/place_types.json         the categories read in every country ("Mosques in {country}" → religious), caps, words that mark a non-place,
+                                and the kinds of place asked of Wikidata (castle, Buddhist temple, waterfall, … → their category)
+config/filters.json             more words that mark a non-place, matched as whole words, and the Wikidata kinds that are none
+countries/default.json          extra categories and how deep each is read, for every country; how known a place found only
+                                through Wikidata must be, and how many such places a country takes
 countries/generated.json        generated by make_countries.py; never edited by hand
 countries/<cc>.json             one country's own settings over the two above
 fixes/<cc>.json                 corrections: hide, rename, move, each with a note

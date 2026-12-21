@@ -481,5 +481,109 @@ class BuildTest(unittest.TestCase):
         self.assertEqual(tiers["wp-1"], 2)
 
 
+# what each class is: a shop, a structure of worship, a marketplace
+ROOTS = {
+    "Q1": {"Q213441"},
+    "Q2": {"Q1370598"},
+    "Q3": {"Q330284"},
+    "Q4": {"Q22698", "Q338313"},  # a business park is a park
+}
+
+
+class WikidataSightTest(unittest.TestCase):
+    def no_sights(self, wd):
+        return assemble.no_sight_items(
+            wd, ROOTS, ["Q1370598", "Q22698"], ["Q213441", "Q330284"], ["Q338313"]
+        )
+
+    def test_a_shop_or_market_is_no_sight(self):
+        self.assertEqual(
+            self.no_sights(
+                {
+                    "Q10": {"classes": ["Q1"]},
+                    "Q11": {"classes": ["Q3", "Q99"]},
+                    "Q12": {"classes": ["Q99"]},  # unknown: kept
+                    "Q13": {"classes": []},
+                }
+            ),
+            {"Q10", "Q11"},
+        )
+
+    def test_a_business_park_is_no_sight_though_it_is_a_park(self):
+        self.assertEqual(
+            self.no_sights(
+                {
+                    "Q10": {"classes": ["Q4"]},
+                    "Q11": {"classes": ["Q4"], "heritage": True},
+                }
+            ),
+            {"Q10", "Q11"},
+        )
+
+    def test_a_sight_or_a_heritage_place_stays_whatever_else_it_is(self):
+        self.assertEqual(
+            self.no_sights(
+                {
+                    "Q10": {"classes": ["Q1", "Q2"]},  # a temple with a shop
+                    "Q11": {"classes": ["Q3"], "heritage": True},  # an old bazaar
+                }
+            ),
+            set(),
+        )
+
+    def test_select_drops_no_sights_and_minor_places_found_through_wikidata(self):
+        kept = assemble.select(
+            [
+                page(1, "Chowk Bazaar", qid="Q10"),
+                {**page(2, "Small shrine", qid="Q20"), "via": "wikidata"},
+                {**page(3, "Big temple", qid="Q30"), "via": "wikidata"},
+                page(4, "Category hill", qid="Q40"),
+            ],
+            "BD",
+            [],
+            LAND,
+            {"Q20": {"sites": 1}, "Q30": {"sites": 4}, "Q40": {"sites": 1}},
+            {},
+            no_sights={"Q10"},
+            min_sites=2,
+        )
+        self.assertEqual([r["name"] for r in kept], ["Big temple", "Category hill"])
+
+    def test_a_heritage_place_is_kept_whatever_its_description_says(self):
+        kept = select(
+            [
+                page(1, "Atomic Bomb Dome", desc="Ruins of a festival", qid="Q1"),
+                page(2, "Spring Festival", desc="A festival", qid="Q2"),
+            ],
+            wd={"Q1": {"heritage": True}, "Q2": {}},
+        )
+        self.assertEqual([r["name"] for r in kept], ["Atomic Bomb Dome"])
+        # whole words too, and a page without a description
+        kept = assemble.select(
+            [
+                page(1, "Old Academy", desc="Historic academy", qid="Q1"),
+                page(2, "New Academy", desc="Historic academy", qid="Q2"),
+                page(3, "Plain", desc=None, qid="Q3"),
+            ],
+            "BD",
+            [],
+            LAND,
+            {"Q1": {"heritage": True}},
+            {},
+            ["academy"],
+        )
+        self.assertEqual([r["name"] for r in kept], ["Old Academy", "Plain"])
+
+    def test_coverage(self):
+        got = assemble.coverage(
+            [{"wikidata": "Q1"}, {"wikidata": ""}],
+            {"Q1": "Kinkaku-ji", "Q2": "Sensō-ji", "Q3": "Himeji Castle"},
+        )
+        self.assertEqual(
+            got,
+            {"checked": 3, "found": 1, "missing": ["Himeji Castle", "Sensō-ji"]},
+        )
+
+
 if __name__ == "__main__":
     unittest.main()
