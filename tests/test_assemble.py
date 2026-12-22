@@ -13,12 +13,15 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent / "scripts
 import assemble
 from geo import Territory
 
+from areas import Area
+
 FILTERS = pathlib.Path(__file__).resolve().parent.parent / "config" / "filters.json"
 
 # a square of land, 1 degree a side, at 90..91 E, 23..24 N
 LAND = Territory(
     [[[(90.0, 23.0), (91.0, 23.0), (91.0, 24.0), (90.0, 24.0), (90.0, 23.0)]]]
 )
+LAND_OUTLINE = [[[(90.0, 23.0), (91.0, 23.0), (91.0, 24.0), (90.0, 23.0)]]]
 TYPES = [
     {"label": "Hill stations", "category": "hills"},
     {"label": "Other attractions", "category": "attraction"},
@@ -226,7 +229,9 @@ class SelectTest(unittest.TestCase):
             (23.4, 90.6, "wikidata"),
         )
 
-    def test_local_page_needs_an_english_name_and_is_not_a_second_copy(self):
+    def test_local_page_takes_its_english_name_else_its_own_and_is_not_a_second_copy(
+        self,
+    ):
         records = [
             page(1, "Sajek Valley", qid="Q1"),
             page(7, "সাজেক", wiki="bn", qid="Q1", desc="পর্যটন"),
@@ -244,6 +249,7 @@ class SelectTest(unittest.TestCase):
             [
                 ("wp-1", "Sajek Valley", "Tourist spot"),
                 ("bnwp-8", "Chimbuk hill", "hill in Bandarban"),
+                ("bnwp-9", "নীলগিরি", None),  # its own title
             ],
         )
 
@@ -548,6 +554,73 @@ class WikidataSightTest(unittest.TestCase):
             min_sites=2,
         )
         self.assertEqual([r["name"] for r in kept], ["Big temple", "Category hill"])
+
+    def test_a_sights_description_may_name_the_area_it_is_in(self):
+        pages = [
+            page(1, "Eco-Park", desc="Eco park of Banshkhali Upazila", qid="Q1"),
+            page(2, "Shop", desc="Eco park of Banshkhali Upazila", qid="Q2"),
+            page(3, "Thana", desc="Upazila of Dhaka", qid="Q3"),
+        ]
+        kept = assemble.select(
+            pages,
+            "BD",
+            ["upazila"],
+            LAND,
+            {},
+            {},
+            sights={"Q1", "Q3"},
+        )
+        self.assertEqual([r["name"] for r in kept], ["Eco-Park"])
+
+    def test_a_types_label_for_one_place(self):
+        self.assertEqual(
+            [assemble.singular(x) for x in ("Beaches", "Churches", "Palaces", "Zoos")],
+            ["Beach", "Church", "Palace", "Zoo"],
+        )
+
+    def test_places_without_coordinates_go_roughly_where_their_categories_are(self):
+        def area(name, lon):
+            a = Area(name, name, LAND_OUTLINE)
+            a.lat, a.lon = 23.5, lon
+            return a
+
+        west, east = area("west", 90.2), area("east", 90.8)
+
+        def rec(pid, lon, cats, qid=None):
+            lat = 23.5 if lon else None
+            return {
+                **page(pid, f"P{pid}", wiki="bn", lat=lat, lon=lon, qid=qid),
+                "page_categories": cats,
+            }
+
+        records = [
+            *(rec(i, 90.1, ["West", "Country"]) for i in (1, 2, 3)),
+            *(rec(i, 90.9, ["East", "Country"]) for i in (4, 5, 6)),
+            rec(7, None, ["West", "Country"]),
+            rec(8, None, ["Country"]),  # a category of the whole country says nothing
+            rec(9, None, ["West"], "Q9"),  # a bread
+            rec(10, None, ["West"], "Q10"),  # in an area with a point
+            rec(11, None, ["West", "East"]),  # undecided
+            rec(12, None, ["West"], "Q12"),  # a kind of bread, of no class
+        ]
+        wd = {
+            "Q9": {"classes": ["Q1"]},
+            "Q10": {"classes": ["Q2"], "within": ["Q20"]},
+            "Q12": {"kind": True},
+        }
+        rough = assemble.rough_points(
+            records,
+            wd,
+            {"Q20": (23.6, 90.7)},
+            LAND,
+            lambda lon, lat: east if lon > 90.5 else west,
+            {"Q10"},
+        )
+        self.assertEqual(rough, {("bn", 7): (23.5, 90.2), ("bn", 10): (23.6, 90.7)})
+        kept = assemble.select(records[6:8], "BD", [], LAND, {}, {}, rough=rough)
+        self.assertEqual(
+            [(r["name"], r["coord_source"]) for r in kept], [("P7", "approximate")]
+        )
 
     def test_a_heritage_place_is_kept_whatever_its_description_says(self):
         kept = select(

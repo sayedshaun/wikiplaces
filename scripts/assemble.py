@@ -144,6 +144,102 @@ def choose_point(
     return wp, "wikipedia", round(apart)
 
 
+# a category says where its pages are when at least this many of them have coordinates
+# and this share of those lie in one district (Tourist attractions in Dinajpur District)
+CATEGORY_LOCATED = 3
+CATEGORY_SHARE = 0.85
+
+
+def category_districts(
+    records: list[dict], points: dict, district_of
+) -> dict[tuple[str, str], object]:
+    """
+    The district each category's pages lie in, by (language, category), learnt from its
+    pages that have coordinates; a category spread over several districts has none.
+    `points` gives the located pages' (lat, lon) by (language, page id), `district_of`
+    a point's district.
+    """
+    seen: dict[tuple[str, str], Counter] = {}
+    done: set = set()
+    for r in records:
+        key = (r["wiki"], r["pageid"])
+        if key in done or key not in points:
+            continue
+        done.add(key)
+        lat, lon = points[key]
+        d = district_of(lon, lat)
+        for c in r.get("page_categories", ()):
+            seen.setdefault((r["wiki"], c), Counter())[d] += 1
+    out = {}
+    for c, n in seen.items():
+        d, most = n.most_common(1)[0]
+        total = sum(n.values())
+        if most >= CATEGORY_LOCATED and most >= CATEGORY_SHARE * total:
+            out[c] = d
+    return out
+
+
+def rough_points(
+    records: list[dict],
+    wd: dict,
+    areas: dict[str, tuple[float, float]],
+    territory: Territory,
+    district_of,
+    places: Collection[str],
+) -> dict[tuple[str, int], tuple[float, float]]:
+    """
+    Roughly where the pages without coordinates are, by (language, page id): the point
+    of the smaller area Wikidata puts it in (`areas`, by item), else the centre of the
+    district its categories point to (category_districts), the one most of them name.
+    Only for pages that are a place: their item is in `places`, or nothing says what
+    they are.
+    """
+    points: dict = {}
+    for r in records:
+        info = wd.get(r.get("qid"), {})
+        p = point(r.get("lat"), r.get("lon")) or (
+            point(*info["coord"]) if info.get("coord") else None
+        )
+        if p and territory.contains(p[1], p[0]):
+            points[(r["wiki"], r["pageid"])] = p
+        elif p:
+            points[(r["wiki"], r["pageid"])] = None
+    located = {k: p for k, p in points.items() if p}
+    districts = category_districts(records, located, district_of)
+    out: dict = {}
+    for r in records:
+        key = (r["wiki"], r["pageid"])
+        q = r.get("qid")
+        info = wd.get(q, {})
+        what = info.get("classes") or info.get("kind")
+        if key in points or (what and q not in places):
+            continue
+        near = next(
+            (
+                areas[a]
+                for a in info.get("within", ())
+                if a in areas and territory.contains(areas[a][1], areas[a][0])
+            ),
+            None,
+        )
+        if near:
+            out[key] = near
+            continue
+        votes = Counter(
+            districts[(r["wiki"], c)]
+            for c in r.get("page_categories", ())
+            if (r["wiki"], c) in districts
+        ).most_common(2)
+        if votes and (len(votes) == 1 or votes[0][1] > votes[1][1]):
+            out[key] = (votes[0][0].lat, votes[0][0].lon)
+    return out
+
+
+# where a description stops saying what a place is and starts saying where: "eco park |
+# of Banshkhali Upazila", "sculpture | in front of the Academy"
+WHERE = re.compile(r",|\b(?:in|of|at|near|on|from|by|located|situated)\b")
+
+
 def select(
     records: list[dict],
     country: str,
@@ -155,15 +251,20 @@ def select(
     ours: Sequence[str] = (),
     no_sights: Collection[str] = (),
     min_sites: int = 0,
+    sights: Collection[str] = (),
+    rough: dict | None = None,
 ) -> list[dict]:
     """
     The pages that become places, in the order given (English pages first, then the
     local language's, each in the order of the types). A page found under several types
-    keeps the first; a local page whose Wikidata item has an English page, or no English
-    name, is left out (the names are English). Coordinates come from the fixes file,
-    else Wikipedia or Wikidata (see choose_point). A description is no sight when it
+    keeps the first. A local page is named by its Wikidata item's English name, else by
+    its own title. Coordinates come from the fixes file, else Wikipedia or Wikidata (see
+    choose_point), else `rough` (see rough_points: "approximate"). A description is no
+    sight when it
     holds one of `not_a_sight` anywhere ("universit") or one of `whole_words` as a
-    word, unless Wikidata gives it a heritage designation; a page whose Wikidata item
+    word, unless Wikidata gives it a heritage designation; for an item of a sight's
+    class (`sights`) only the words before it says where count (an eco park "of
+    Banshkhali Upazila" is no upazila); a page whose Wikidata item
     is in `no_sights` (see no_sight_items) is none
     either. A page found through Wikidata only (`via` "wikidata") needs pages in
     `min_sites` Wikipedias; one a Wikivoyage listing gave (`via` "wikivoyage") does not,
@@ -198,7 +299,7 @@ def select(
         if r.get("via") == "wikidata" and info.get("sites", 0) < min_sites:
             continue
         english = r["wiki"] == "en"
-        name = r["title"] if english else info.get("label")
+        name = r["title"] if english else info.get("label") or r["title"]
         # a local page's own description is in its own language: only an English one is
         # shown
         desc = r.get("description") if english else info.get("description")
@@ -209,10 +310,7 @@ def select(
         if (
             desc
             and not info.get("heritage")
-            and (
-                any(w in desc.lower() for w in words)
-                or (whole and whole.search(desc.lower()))
-            )
+            and not_a_place(desc.lower(), words, whole, q in sights)
         ):
             continue
         wd_point = point(*info["coord"]) if info.get("coord") else None
@@ -222,12 +320,14 @@ def select(
         fixed = moved.get(rid) or moved.get(own) or (moved.get(q) if q else None)
         if fixed:
             chosen, source, apart = (fixed[1], fixed[0]), "fixed", None
+        if not chosen and (rough or {}).get((r["wiki"], r["pageid"])):
+            chosen, source = rough[(r["wiki"], r["pageid"])], "approximate"
         if not chosen:
             continue
         lat, lon = chosen
         # the tag is about the page, so it counts whichever point is kept
         code = r.get("coord_country")
-        if source != "fixed" and not belongs(
+        if source not in ("fixed", "approximate") and not belongs(
             code, lon, lat, country, territory, info.get("countries") or (), ours
         ):
             continue
@@ -257,6 +357,30 @@ def select(
             }
         )
     return kept
+
+
+def not_a_place(
+    desc: str, words: Sequence[str], whole: re.Pattern | None, sight: bool
+) -> bool:
+    """
+    Whether a description (lower case) holds a word that no sight has: anywhere, or, for
+    a `sight`, starting before the description turns to where it is.
+    """
+    where = WHERE.search(desc) if sight else None
+    end = where.start() if where and where.start() else len(desc)
+    if any(0 <= desc.find(w) < end for w in words):
+        return True
+    found = whole.search(desc) if whole else None
+    return bool(found and found.start() < end)
+
+
+def items_of(wd: dict, roots_of: dict[str, set], wanted: Collection[str]) -> set[str]:
+    """The Wikidata items one of whose classes is, or is a subclass of, one `wanted`."""
+    return {
+        q
+        for q, info in wd.items()
+        if any(roots_of.get(c, set()) & set(wanted) for c in info.get("classes", ()))
+    }
 
 
 def no_sight_items(
@@ -337,6 +461,13 @@ def cap(kept: list[dict], types: list[dict]) -> list[dict]:
 
 def slugify(s: str) -> str:
     return re.sub(r"[^a-z0-9]+", "-", s.lower()).strip("-")
+
+
+def singular(label: str) -> str:
+    """A type's label for one place: "Beaches" is "Beach", "Palaces" "Palace"."""
+    if label.endswith("ches"):
+        return label[:-2]
+    return label.removesuffix("s")
 
 
 def plain(text: str) -> str:
@@ -437,7 +568,7 @@ def build(
             "categories": [t["category"]],
             "description": desc[:1].upper() + desc[1:]
             if desc
-            else t["label"].removesuffix("s"),
+            else singular(t["label"]),
             "popularity": tiers.get(r["id"], 2),
             "tags": [t["label"]],
             "sources": [

@@ -188,6 +188,32 @@ def page_records(
 # what Wikidata calls a place one can go to (a building, a bridge, a cape, a pond),
 # unlike an event, a company or a troupe
 PLACES = {"Q618123": "geographical feature", "Q2221906": "geographic location"}
+# areas and settlements: Wikidata calls them places too, but one without coordinates is
+# a village or a district, not a spot in it
+SETTLEMENTS = {
+    "Q486972": "human settlement",
+    "Q56061": "administrative territorial entity",
+}
+# areas too large to say where in them a place is
+LARGE_AREAS = {
+    "Q6256": "country",
+    "Q3624078": "sovereign state",
+    "Q10864048": "first-level administrative country subdivision",
+}
+
+
+def area_points(w: wiki.Wiki, qids: list[str]) -> dict[str, tuple[float, float]]:
+    """The points of the areas (districts, towns) places are in, large ones left out."""
+    if not qids:
+        return {}
+    info = wiki.wikidata(w, qids)
+    roots = wiki.class_roots(
+        w,
+        sorted({c for i in info.values() for c in i.get("classes", [])}),
+        list(LARGE_AREAS),
+    )
+    large = assemble.items_of(info, roots, LARGE_AREAS)
+    return {q: i["coord"] for q, i in info.items() if i.get("coord") and q not in large}
 
 
 def wikivoyage_records(
@@ -272,6 +298,14 @@ def build_country(code: str, args, w: wiki.Wiki) -> dict | None:
         else [lang for lang in cfg.get("local_wikis", []) if lang != "en"]
     )
 
+    # the Wikipedias a place found through Wikidata or Wikivoyage may have its page on:
+    # those above first, then any other people write (its page is then in that language)
+    page_langs = langs + (
+        []
+        if args.no_local
+        else [lang for lang in cfg.get("other_wikis", []) if lang not in langs]
+    )
+
     # the types read from Wikipedia's categories, by their place in `types`
     en_cats = {
         i: "Category:" + t["wiki"].replace("{country}", cfg["wiki_name"])
@@ -304,7 +338,9 @@ def build_country(code: str, args, w: wiki.Wiki) -> dict | None:
                     f" ({cat})"
                 )
             found += [(i, pid) for pid, _ in pages]
-        details = wiki.page_details(w, lang, sorted({pid for _, pid in found}))
+        details = wiki.page_details(
+            w, lang, sorted({pid for _, pid in found}), categories=True
+        )
         records += [{**details[pid], "type": i} for i, pid in found if pid in details]
 
     # then what Wikidata knows of the country that no category gave: Japan's temples
@@ -312,10 +348,12 @@ def build_country(code: str, args, w: wiki.Wiki) -> dict | None:
     countries = wiki.country_items(w, code)
     wd_types = [(i, t) for i, t in enumerate(types) if t.get("classes")]
     if wd_types and countries and not args.no_wikidata:
-        records += wikidata_records(w, code, cfg, langs, wd_types, countries, records)
+        records += wikidata_records(
+            w, code, cfg, page_langs, wd_types, countries, records
+        )
     # and the places Wikivoyage's travellers list to see and do
     if wd_types and countries and not args.no_wikivoyage:
-        records += wikivoyage_records(w, code, langs, wd_types, countries, records)
+        records += wikivoyage_records(w, code, page_langs, wd_types, countries, records)
 
     # Wikidata gives coordinates Wikipedia lacks, the English name of a page that exists
     # only in another language, and how many Wikipedias have a page on each place (to
@@ -341,7 +379,26 @@ def build_country(code: str, args, w: wiki.Wiki) -> dict | None:
     roots_of = wiki.class_roots(
         w,
         sorted({c for info in wd.values() for c in info.get("classes", [])}),
-        sight_classes + blocked_classes + never_classes,
+        sight_classes + blocked_classes + never_classes + [*PLACES, *SETTLEMENTS],
+    )
+    sight_items = assemble.items_of(wd, roots_of, sight_classes)
+    # roughly where the places without coordinates are
+    place_items = sight_items | (
+        assemble.items_of(wd, roots_of, PLACES)
+        - assemble.items_of(wd, roots_of, SETTLEMENTS)
+    )
+    unlocated = {
+        r["qid"]
+        for r in records
+        if r.get("qid") in wd and r["lat"] is None and not wd[r["qid"]].get("coord")
+    }
+    rough = assemble.rough_points(
+        records,
+        wd,
+        area_points(w, sorted({a for q in unlocated for a in wd[q]["within"]})),
+        areas.territory,
+        areas.district_of,
+        place_items,
     )
     no_sights = assemble.no_sight_items(
         wd, roots_of, sight_classes, blocked_classes, never_classes
@@ -358,6 +415,8 @@ def build_country(code: str, args, w: wiki.Wiki) -> dict | None:
             ours,
             no_sights,
             cfg.get("wikidata_min_sites", 0),
+            sight_items,
+            rough,
         ),
         types,
     )
@@ -383,8 +442,10 @@ def build_country(code: str, args, w: wiki.Wiki) -> dict | None:
 
     summaries: dict = {}
     images: dict = {}
-    for lang in langs:
+    for lang in page_langs:
         mine = [r for r in kept if r["wiki"] == lang]
+        if not mine:
+            continue
         summaries.update(
             {
                 (lang, pid): t

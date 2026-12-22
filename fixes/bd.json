@@ -1,6 +1,12 @@
 {
  "about": "Our own corrections, applied on every build. Keys are a place id (wp-<page id>, bnwp-<page id>) or a Wikidata id (Q…). hide: places to leave out. rename: a better English name. coordinates: [longitude, latitude] for a place Wikipedia and Wikidata place wrongly or not at all. notes: why each fix is there.",
- "hide": [],
+ "hide": [
+  "bnwp-1487594",
+  "bnwp-1623847",
+  "bnwp-536053",
+  "bnwp-540791",
+  "wp-68290010"
+ ],
  "rename": {},
  "coordinates": {
   "wp-51940532": [
@@ -44,6 +50,11 @@
   "wp-43310001": "Jadipai Waterfall: Wikipedia's coordinates (21.552, 92.326) lie about 45 km away. These are OpenStreetMap's for the waterfall in Jadipai Para, Ruma, Bandarban (checked 2026-12-06).",
   "wp-37943709": "Goaldi Mosque: Wikipedia's coordinates (23.392, 90.354) lie about 40 km away. These are OpenStreetMap's for the mosque in Sonargaon, Narayanganj (checked 2026-12-06).",
   "bnwp-802296": "Ambar Shah's Mosque: Wikipedia and Wikidata give 23.45, 90.23 (Madaripur), which is 23°45', 90°23' typed as decimals. Read as minutes it lands in Dhaka near Karwan Bazar, where the article puts the mosque; good to about 1 km, as OpenStreetMap has no entry (checked 2026-12-06).",
-  "bnwp-986755": "Panchhari Shantipur Oronyo Kutir: Wikipedia gives 23.1534, 91.5335 (Feni), which is 23°15'34\", 91°53'35\" typed as decimals. Read that way it lands in Panchhari, Khagrachhari, where the article puts it (checked 2026-12-06)."
+  "bnwp-986755": "Panchhari Shantipur Oronyo Kutir: Wikipedia gives 23.1534, 91.5335 (Feni), which is 23°15'34\", 91°53'35\" typed as decimals. Read that way it lands in Panchhari, Khagrachhari, where the article puts it (checked 2026-12-06).",
+  "wp-68290010": "Courtyard by Marriott Chittagong: a new hotel that Wikidata wrongly gives a heritage designation (checked 2026-12-22).",
+  "bnwp-1487594": "No sight (one of: a high school, a road, a biryani, a fair), and neither Wikidata nor its description says so (checked 2026-12-22).",
+  "bnwp-1623847": "No sight (one of: a high school, a road, a biryani, a fair), and neither Wikidata nor its description says so (checked 2026-12-22).",
+  "bnwp-536053": "No sight (one of: a high school, a road, a biryani, a fair), and neither Wikidata nor its description says so (checked 2026-12-22).",
+  "bnwp-540791": "No sight (one of: a high school, a road, a biryani, a fair), and neither Wikidata nor its description says so (checked 2026-12-22)."
  }
 }

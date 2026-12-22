@@ -51,6 +51,17 @@ class WikidataRecordsTest(unittest.TestCase):
             ],
         )
 
+    def test_the_settings_name_the_languages_a_page_may_be_in(self):
+        spain, china = build_places.settings("ES"), build_places.settings("CN")
+        self.assertIn("ca", spain["local_wikis"])
+        self.assertIn("zh", china["local_wikis"])
+        self.assertEqual(spain["wikidata_min_sites"], 1)
+        others = spain["other_wikis"]
+        self.assertEqual(len(others), len(set(others)))
+        self.assertIn("de", others)
+        # written mostly by bots
+        self.assertFalse({"ceb", "war", "arz", "lld"} & set(others))
+
 
 class WikivoyageRecordsTest(unittest.TestCase):
     def test_listed_places_not_destinations_events_nor_those_found_already(self):

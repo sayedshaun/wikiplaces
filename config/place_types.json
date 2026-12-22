@@ -93,8 +93,7 @@
   {
    "label": "Lakes",
    "category": "river",
-   "wiki": "Lakes of {country}",
-   "max": 50
+   "wiki": "Lakes of {country}"
   },
   {
    "label": "Hills",
