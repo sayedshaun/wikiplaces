@@ -172,7 +172,7 @@
   "family of",
   "river in"
  ],
- "about_wikidata": "Places Wikidata knows in the country, found besides the Wikipedia categories above (which come first: a place found by both keeps its category's type). Each type takes the items that are an instance of a subclass of one of its classes (P31/P279*), in this order: a temple that is also a museum is a religious site. 'heritage' takes any item with a heritage designation (P1435). Such a place needs pages in at least wikidata_min_sites Wikipedias (countries/default.json).",
+ "about_wikidata": "Places Wikidata knows in the country, found besides the Wikipedia categories above (which come first: a place found by both keeps its category's type). Each type takes the items that are an instance of a subclass of one of its classes (P31/P279*), in this order: a temple that is also a museum is a religious site. 'heritage' takes any item with a heritage designation (P1435). Such a place needs pages in at least wikidata_min_sites Wikipedias (countries/default.json). The places English Wikivoyage lists to see or do in the country take these types too, and 'default' when they are none of them.",
  "wikidata": [
   {
    "label": "Religious sites",
@@ -337,7 +337,8 @@
    "category": "attraction",
    "classes": [
     "Q570116"
-   ]
+   ],
+   "default": true
   }
  ]
 }

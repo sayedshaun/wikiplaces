@@ -249,5 +249,39 @@ class SightsTest(unittest.TestCase):
         self.assertEqual(got, {"Q5": {"Q6"}})
 
 
+class ListingsTest(unittest.TestCase):
+    def test_the_places_to_see_and_do_with_their_items(self):
+        page = """==See==
+* {{see
+| name=Kamigata [[Ukiyoe|ukiyo-e]] Museum | wikidata=Q123 | lat=34.6
+| content=Prints {{IATA|KIX}} and more | price=&yen;500
+}}
+* {{Do | name=Sumo | wikidata= }}
+* {{listing|type=see|name=Dotonbori|wikidata=Q1191563}}
+* {{listing|type=eat|name=Kani Doraku|wikidata=Q9}}
+* {{eat|name=Ramen|wikidata=Q8}}
+* {{marker|name=Namba Station|Q20079977}}
+* {{see|name=Odd|wikidata=not an item}}"""
+        self.assertEqual(
+            wiki.listings(page),
+            [
+                {
+                    "kind": "see",
+                    "name": "Kamigata [[Ukiyoe|ukiyo-e]] Museum",
+                    "wikidata": "Q123",
+                },
+                {"kind": "do", "name": "Sumo", "wikidata": ""},
+                {"kind": "see", "name": "Dotonbori", "wikidata": "Q1191563"},
+                {"kind": "see", "name": "Odd", "wikidata": ""},
+            ],
+        )
+
+    def test_a_listing_left_open_ends_with_the_page(self):
+        self.assertEqual(
+            wiki.listings("{{see|name=Half|wikidata=Q5"),
+            [{"kind": "see", "name": "Half", "wikidata": ""}],
+        )
+
+
 if __name__ == "__main__":
     unittest.main()
