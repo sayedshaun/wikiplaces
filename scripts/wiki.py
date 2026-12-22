@@ -164,6 +164,7 @@ class Wiki:
                 "maxlag",
                 "ratelimited",
                 "internal_api_error_DBQueryTimeoutError",
+                "cirrussearch-too-busy-error",
             ):
                 # the server is busy, not broken: wait (as long as it asks, within the
                 # patience) without using up a try
@@ -336,22 +337,28 @@ def category_pages(
     return list(found.items())
 
 
-def page_details(w: Wiki, lang: str, pageids: list[int]) -> dict[int, dict]:
+def page_details(
+    w: Wiki, lang: str, pageids: list[int], categories: bool = False
+) -> dict[int, dict]:
     """
     Coordinates (with Wikipedia's country tag), short description, lead photo, Wikidata
-    id and reading figure of each page.
+    id and reading figure of each page; with `categories`, also the categories it is in
+    (not the hidden ones, which are about its upkeep).
     """
     out: dict[int, dict] = {}
+    more = {"cllimit": "max", "clshow": "!hidden"} if categories else {}
     for batch in chunks(pageids, 50):
         pages, _ = w.query(
             api(lang),
             pageids="|".join(map(str, batch)),
-            prop="coordinates|description|pageimages|pageprops|cirrusdoc",
+            prop="coordinates|description|pageimages|pageprops|cirrusdoc"
+            + ("|categories" if categories else ""),
             coprop="country|globe",
             colimit="max",
             piprop="name",
             ppprop="wikibase_item",
             cdincludes="popularity_score",
+            **more,
         )
         for p in pages:
             if "pageid" not in p or p.get("missing"):
@@ -380,6 +387,10 @@ def page_details(w: Wiki, lang: str, pageids: list[int]) -> dict[int, dict]:
                 "image": p.get("pageimage"),
                 "popularity": read,
             }
+            if categories:
+                out[p["pageid"]]["page_categories"] = [
+                    c["title"] for c in p.get("categories") or []
+                ]
     return out
 
 
@@ -492,6 +503,21 @@ def wikidata(w: Wiki, qids: list[str]) -> dict[str, dict]:
                 "classes": [
                     v["id"]
                     for claim in (e.get("claims") or {}).get("P31", [])
+                    if claim.get("rank") != "deprecated"
+                    and isinstance(
+                        v := ((claim.get("mainsnak") or {}).get("datavalue") or {}).get(
+                            "value"
+                        ),
+                        dict,
+                    )
+                    and v.get("id")
+                ],
+                # a kind of thing (P279: a bread, a sort of temple), not one place
+                "kind": bool((e.get("claims") or {}).get("P279")),
+                # the area it is in (P131): roughly where a place without coordinates is
+                "within": [
+                    v["id"]
+                    for claim in (e.get("claims") or {}).get("P131", [])
                     if claim.get("rank") != "deprecated"
                     and isinstance(
                         v := ((claim.get("mainsnak") or {}).get("datavalue") or {}).get(

@@ -34,7 +34,8 @@ For **227 countries and territories**, one file of places each, where every plac
 **Why not just query Wikipedia?** Its search caps each category and skips pages without coordinates. WikiPlaces reads **whole
 categories** in English *and* the country's own languages (Bangla for Bangladesh, Japanese for Japan, …), then asks Wikidata
 for every castle, temple, museum, lake, volcano, heritage site, … in the country that those categories missed, and reads what
-English Wikivoyage's travellers list to see and do there (Shibuya Crossing, Kabuki-za, Cape Sōya). It fills missing
+English Wikivoyage's travellers list to see and do there (Shibuya Crossing, Kabuki-za, Cape Sōya). A place those two give
+with no page in English or a local language is read from another Wikipedia that has one, so its text is in that language. It fills missing
 coordinates from Wikidata (and settles which one is right when the two disagree), keeps only places inside the country, and drops pages that aren't places to visit: by their words, and by what Wikidata says they are (a shop, a school, a
 station, a power plant), unless they are a listed heritage site. You get the result as
 one file, with nothing to set up and no API key.
@@ -139,16 +140,16 @@ WHERE place_search MATCH 'waterfall*';
 |---|---|---|
 | `id` | `wp-51940532` | `wp-<page id>` for an English Wikipedia page; `<lang>wp-<page id>` (`bnwp-1162292`) for a page only the country's own Wikipedia has. Stable while the page lives. |
 | `slug` | `sajek-valley` | Unique in the country. |
-| `name`, `description` | `Sajek Valley`, `Tourist spot in Bangladesh` | English. A local-only page's English name and description come from Wikidata. |
+| `name`, `description` | `Sajek Valley`, `Tourist spot in Bangladesh` | English. A local-only page's English name and description come from Wikidata; with no English name there, `name` is the page's own title, in its language. |
 | `district`, `division` | `rangamati`, `chattogram` | Slugs of the country's second and first administrative levels (geoBoundaries, or the outlines in `areas/<cc>/`). Districts that share a name end in their division's slug (`sao-sebastiao-sao-paulo`). |
 | `latitude`, `longitude` | `23.3857`, `92.292` | |
-| `coordinate_source` | `fixed` | `wikipedia`, `wikidata`, or `fixed` (by `fixes/<cc>.json`). Wikipedia's point is used unless it is missing or 0, 0, or Wikidata's lies more than 25 km away and is the right one: on the land when Wikipedia's is not, or when Wikipedia's is whole degrees (`24, 90`) or minutes typed as decimals (`23.43, 90.24` for 23°43′, 90°24′, which read as minutes lands on Wikidata's). The build log lists the disagreements neither side wins, furthest apart first, to fix by hand. |
+| `coordinate_source` | `fixed` | `wikipedia`, `wikidata`, `fixed` (by `fixes/<cc>.json`), or `approximate`: no source gives its point, so it is put at the centre of its town or district (as Wikidata or its Wikipedia categories tell it). **Show those as "approximate location"**, not as an exact pin. Wikipedia's point is used unless it is missing or 0, 0, or Wikidata's lies more than 25 km away and is the right one: on the land when Wikipedia's is not, or when Wikipedia's is whole degrees (`24, 90`) or minutes typed as decimals (`23.43, 90.24` for 23°43′, 90°24′, which read as minutes lands on Wikidata's). The build log lists the disagreements neither side wins, furthest apart first, to fix by hand. |
 | `category`, `categories` | `hills`, `["hills"]` | From `config/place_types.json`: `religious`, `historical`, `nature`, `hills`, `waterfall`, `beach`, … |
 | `popularity` | `4` | 2 to 5, ranked within the country (top 2.5% get 5): by how many Wikipedias have a page on the place, then by how much its English page is read. |
 | `tags` | `["Hill stations"]` | What it was found as: a Wikipedia category, or a kind of place Wikidata knows (`Castles`). |
 | `sources` | `[{"title": "Wikipedia", "url": "…"}]` | |
 | `wikipedia`, `wikidata` | `en:Sajek Valley`, `Q27925937` | Its page, and its Wikidata item (empty when it has none). |
-| `summary`, `summary_lang` | `Sajek Valley is a popular tourist spot …`, `en` | The page's lead section as plain text: in English when there is an English page, else in the local language. Empty when there is none. |
+| `summary`, `summary_lang` | `Sajek Valley is a popular tourist spot …`, `en` | The page's lead section as plain text: in English when there is an English page, else in the local language, else in another language that has a page (`summary_lang` says which). Empty when there is none. |
 | `text_source_title`, `text_source_url` | `Sajek Valley`, `https://en.wikipedia.org/?curid=51940532` | The page the summary is from. **Show them, with the licence in `meta`, wherever you show the summary.** |
 
 ### `photos`

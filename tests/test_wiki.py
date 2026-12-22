@@ -46,6 +46,16 @@ class WaitTest(unittest.TestCase):
             len(sleep.call_args_list), 6 + 5
         )  # a pause before each of 6 requests, and 5 waits
 
+    def test_a_busy_search_is_waited_for(self):
+        busy = {"error": {"code": "cirrussearch-too-busy-error"}}
+        bodies = iter([busy, {"ok": 1}])
+        with (
+            mock.patch("urllib.request.urlopen", lambda *a, **k: Answer(next(bodies))),
+            mock.patch("time.sleep"),
+        ):
+            got = wiki.Wiki(log=lambda _: None).get("https://x.org/w/api.php")
+        self.assertEqual(got, {"ok": 1})
+
     def test_a_long_small_lag_is_accepted_for_a_while(self):
         sent = []
         bodies = iter([{"error": {"code": "maxlag", "lag": 12}}] * 12 + [{"ok": 1}] * 2)
