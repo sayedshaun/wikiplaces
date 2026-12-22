@@ -1,5 +1,5 @@
 {
- "about": "Settings for every country, under the generated ones (generated.json) and a country's own file (<cc>.json), which win. depth: how many levels of sub-categories each category is read to ('default' for the rest); a broad category's sub-categories wander off (Hill stations -> Chittagong -> the whole city), so those read few. extra_wikipedia: categories the snapshot reads besides config/place_types.json, each put before the one named in 'before' (a page in two keeps the first); a country without such a category simply has none.",
+ "about": "Settings for every country, under the generated ones (generated.json) and a country's own file (<cc>.json), which win. depth: how many levels of sub-categories each category is read to ('default' for the rest); a broad category's sub-categories wander off (Hill stations -> Chittagong -> the whole city), so those read few. extra_wikipedia: categories the snapshot reads besides config/place_types.json, each put before the one named in 'before' (a page in two keeps the first); a country without such a category simply has none. wikidata_min_sites: how many Wikipedias must have a page on a place found only through Wikidata (one page is mostly a minor shrine or hill). wikidata_max: the most places a country takes that only Wikidata found, those on the most Wikipedias first, so that a big country (the US has some 60,000) is built within the build job's time limit.",
  "extra_wikipedia": [
   {
    "label": "Hill stations",
@@ -25,5 +25,7 @@
   "Hill stations in {country}": 0,
   "Tourist attractions in {country} by district": 2,
   "Tourist attractions in {country} by city": 2
- }
+ },
+ "wikidata_min_sites": 2,
+ "wikidata_max": 25000
 }

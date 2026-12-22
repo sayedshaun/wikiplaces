@@ -99,7 +99,9 @@ def settings(code: str) -> dict:
 def load_types(cfg: dict, data: pathlib.Path | None) -> tuple[list[dict], list[str]]:
     """
     The place types (config/place_types.json, or the country's areas folder's own), plus
-    the snapshot's extra categories, each placed before the one it names.
+    the snapshot's extra categories, each placed before the one it names, then the
+    types found through Wikidata (config/place_types.json's "wikidata", each with its
+    "classes").
     """
     own = data / "place_types.json" if data else None
     pt = json.loads((own if own and own.exists() else PLACE_TYPES).read_text())
@@ -110,7 +112,63 @@ def load_types(cfg: dict, data: pathlib.Path | None) -> tuple[list[dict], list[s
             len(types),
         )
         types.insert(at, {k: v for k, v in extra.items() if k != "before"})
+    types += [dict(t) for t in json.loads(PLACE_TYPES.read_text()).get("wikidata", [])]
     return types, pt.get("not_a_sight", [])
+
+
+def wikidata_records(
+    w: wiki.Wiki,
+    code: str,
+    cfg: dict,
+    langs: list[str],
+    wd_types: list[tuple[int, dict]],
+    countries: list[str],
+    records: list[dict],
+) -> list[dict]:
+    """
+    The pages of the places Wikidata knows in the country (wiki.sights) that `records`
+    do not hold yet, as records of the first type whose classes they are, marked `via`
+    "wikidata": at most the country's "wikidata_max", the best known first, so that a
+    big country's build ends in time.
+    """
+    type_of: dict[str, int] = {}
+    for i, t in wd_types:
+        for c in t["classes"]:
+            type_of.setdefault(c, i)
+    heritage = next((t["classes"][0] for _, t in wd_types if t.get("heritage")), None)
+    have = {r["qid"] for r in records if r.get("qid")}
+    found = [
+        p
+        for p in wiki.sights(
+            w,
+            countries,
+            list(type_of),
+            langs,
+            cfg.get("wikidata_min_sites", 0),
+            heritage,
+        )
+        if p["qid"] not in have
+    ]
+    most = cfg.get("wikidata_max")
+    print(
+        f"{code} Wikidata: {len(found)} places no category gave"
+        + (f", taking the {most} best known" if most and len(found) > most else "")
+    )
+    found = found[:most] if most else found
+    out: list[dict] = []
+    for lang in langs:
+        mine = [p for p in found if p["lang"] == lang]
+        if not mine:
+            continue
+        ids = wiki.page_ids(w, lang, [p["title"] for p in mine])
+        details = wiki.page_details(w, lang, sorted(set(ids.values())))
+        for p in mine:
+            pid = ids.get(p["title"])
+            if pid in details:
+                out.append(
+                    {**details[pid], "type": type_of[p["roots"][0]], "via": "wikidata"}
+                )
+    return out
 
 
 def build_country(code: str, args, w: wiki.Wiki) -> dict | None:
@@ -134,19 +192,31 @@ def build_country(code: str, args, w: wiki.Wiki) -> dict | None:
         )
     )
     depth = cfg.get("depth", {})
-    whole_words = json.loads(FILTERS.read_text())["not_a_sight"]
+    filters = json.loads(FILTERS.read_text())
+    whole_words = filters["not_a_sight"]
+    # every class a sight is, whichever types this build reads (--only)
+    sight_classes = [
+        c
+        for t in json.loads(PLACE_TYPES.read_text()).get("wikidata", [])
+        for c in t["classes"]
+    ]
+    blocked_classes = list(filters.get("not_a_sight_classes", {}))
+    never_classes = list(filters.get("never_a_sight_classes", {}))
     langs = ["en"] + (
         []
         if args.no_local
         else [lang for lang in cfg.get("local_wikis", []) if lang != "en"]
     )
 
-    en_cats = [
-        "Category:" + t["wiki"].replace("{country}", cfg["wiki_name"]) for t in types
-    ]
-    cats = {"en": dict(zip(en_cats, en_cats))}
+    # the types read from Wikipedia's categories, by their place in `types`
+    en_cats = {
+        i: "Category:" + t["wiki"].replace("{country}", cfg["wiki_name"])
+        for i, t in enumerate(types)
+        if t.get("wiki")
+    }
+    cats = {"en": {c: c for c in en_cats.values()}}
     for lang in langs[1:]:
-        cats[lang] = wiki.local_categories(w, lang, en_cats)
+        cats[lang] = wiki.local_categories(w, lang, list(en_cats.values()))
         print(
             f"{code} {lang}: {len(cats[lang])} of {len(en_cats)} categories have a "
             "page there"
@@ -157,7 +227,7 @@ def build_country(code: str, args, w: wiki.Wiki) -> dict | None:
     records: list[dict] = []
     for lang in langs:
         found: list[tuple[int, int]] = []
-        for i, en in enumerate(en_cats):
+        for i, en in en_cats.items():
             cat = cats[lang].get(en)
             if not cat:
                 continue
@@ -172,6 +242,13 @@ def build_country(code: str, args, w: wiki.Wiki) -> dict | None:
             found += [(i, pid) for pid, _ in pages]
         details = wiki.page_details(w, lang, sorted({pid for _, pid in found}))
         records += [{**details[pid], "type": i} for i, pid in found if pid in details]
+
+    # then what Wikidata knows of the country that no category gave: Japan's temples
+    # and shrines, which its Wikipedia files under each prefecture
+    countries = wiki.country_items(w, code)
+    wd_types = [(i, t) for i, t in enumerate(types) if t.get("classes")]
+    if wd_types and countries and not args.no_wikidata:
+        records += wikidata_records(w, code, cfg, langs, wd_types, countries, records)
 
     # Wikidata gives coordinates Wikipedia lacks, the English name of a page that exists
     # only in another language, and how many Wikipedias have a page on each place (to
@@ -193,9 +270,27 @@ def build_country(code: str, args, w: wiki.Wiki) -> dict | None:
     # this country and the states it belongs to: Wikidata places Réunion's sights in
     # France
     ours = wiki.sovereigns(w, code)
+    # what each place is (P31), against what a sight is and what no sight is
+    roots_of = wiki.class_roots(
+        w,
+        sorted({c for info in wd.values() for c in info.get("classes", [])}),
+        sight_classes + blocked_classes + never_classes,
+    )
+    no_sights = assemble.no_sight_items(
+        wd, roots_of, sight_classes, blocked_classes, never_classes
+    )
     kept = assemble.cap(
         assemble.select(
-            records, code, not_a_sight, areas.territory, wd, fixes, whole_words, ours
+            records,
+            code,
+            not_a_sight,
+            areas.territory,
+            wd,
+            fixes,
+            whole_words,
+            ours,
+            no_sights,
+            cfg.get("wikidata_min_sites", 0),
         ),
         types,
     )
@@ -283,7 +378,7 @@ def build_country(code: str, args, w: wiki.Wiki) -> dict | None:
         "format": FORMAT,
         "country": code,
         "built": datetime.datetime.now(datetime.UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
-        "partial": bool(args.only or args.no_local),
+        "partial": bool(args.only or args.no_local or args.no_wikidata),
         "places": len(places),
         "photos": len(photos),
         "files": files,
@@ -293,6 +388,10 @@ def build_country(code: str, args, w: wiki.Wiki) -> dict | None:
         # the furthest apart first: for a hand fix (publish.py gathers them all into
         # the release's coordinates-to-check.csv)
         "coordinate_checks": coordinate_checks(doubts, places),
+        # how many of the country's World Heritage Sites (and their parts) it holds
+        "coverage": assemble.coverage(places, wiki.world_heritage(w, countries))
+        if countries
+        else None,
         "areas": cfg["areas"] if data else "geoBoundaries gbOpen",
         "credits": {
             "text": "Wikipedia, CC BY-SA 4.0: each place's text_source names its page",
@@ -315,6 +414,12 @@ def build_country(code: str, args, w: wiki.Wiki) -> dict | None:
         f"language {version['by_language']}, coordinates from "
         f"{version['coordinates_from']}"
     )
+    cov = version["coverage"]
+    if cov and cov["checked"]:
+        print(
+            f"{code} World Heritage places found: {cov['found']} of {cov['checked']}"
+            + (f"; missing: {', '.join(cov['missing'][:30])}" if cov["missing"] else "")
+        )
     names = {p["name"].lower(): p for p in places}
     for want in filter(None, (s.strip() for s in args.expect.split(","))):
         p = names.get(want.lower())
@@ -358,6 +463,12 @@ def main() -> int:
         "--no-local",
         action="store_true",
         help="English Wikipedia only (never uploaded)",
+    )
+    ap.add_argument(
+        "--no-wikidata",
+        action="store_true",
+        help="Wikipedia's categories only, no places found through Wikidata (never "
+        "uploaded)",
     )
     ap.add_argument(
         "--skip-days",

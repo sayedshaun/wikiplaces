@@ -171,5 +171,173 @@
   "genus",
   "family of",
   "river in"
+ ],
+ "about_wikidata": "Places Wikidata knows in the country, found besides the Wikipedia categories above (which come first: a place found by both keeps its category's type). Each type takes the items that are an instance of a subclass of one of its classes (P31/P279*), in this order: a temple that is also a museum is a religious site. 'heritage' takes any item with a heritage designation (P1435). Such a place needs pages in at least wikidata_min_sites Wikipedias (countries/default.json).",
+ "wikidata": [
+  {
+   "label": "Religious sites",
+   "category": "religious",
+   "classes": [
+    "Q1370598"
+   ]
+  },
+  {
+   "label": "Castles",
+   "category": "historical",
+   "classes": [
+    "Q23413"
+   ]
+  },
+  {
+   "label": "Palaces",
+   "category": "historical",
+   "classes": [
+    "Q16560"
+   ]
+  },
+  {
+   "label": "Forts",
+   "category": "historical",
+   "classes": [
+    "Q57821"
+   ]
+  },
+  {
+   "label": "Archaeological sites",
+   "category": "historical",
+   "classes": [
+    "Q839954"
+   ]
+  },
+  {
+   "label": "Museums",
+   "category": "historical",
+   "classes": [
+    "Q33506"
+   ]
+  },
+  {
+   "label": "Monuments",
+   "category": "historical",
+   "classes": [
+    "Q4989906",
+    "Q5003624"
+   ]
+  },
+  {
+   "label": "Waterfalls",
+   "category": "waterfall",
+   "classes": [
+    "Q34038"
+   ]
+  },
+  {
+   "label": "Beaches",
+   "category": "beach",
+   "classes": [
+    "Q40080"
+   ]
+  },
+  {
+   "label": "Zoos",
+   "category": "wildlife",
+   "classes": [
+    "Q43501",
+    "Q2281788"
+   ]
+  },
+  {
+   "label": "Amusement parks",
+   "category": "adventure",
+   "classes": [
+    "Q194195"
+   ]
+  },
+  {
+   "label": "Caves",
+   "category": "nature",
+   "classes": [
+    "Q35509"
+   ]
+  },
+  {
+   "label": "Gardens",
+   "category": "nature",
+   "classes": [
+    "Q1107656"
+   ]
+  },
+  {
+   "label": "Protected areas",
+   "category": "nature",
+   "classes": [
+    "Q473972"
+   ]
+  },
+  {
+   "label": "Parks",
+   "category": "nature",
+   "classes": [
+    "Q22698"
+   ]
+  },
+  {
+   "label": "Islands",
+   "category": "nature",
+   "classes": [
+    "Q23442"
+   ]
+  },
+  {
+   "label": "Lakes",
+   "category": "river",
+   "classes": [
+    "Q23397"
+   ]
+  },
+  {
+   "label": "Mountains",
+   "category": "hills",
+   "classes": [
+    "Q8502"
+   ]
+  },
+  {
+   "label": "Lighthouses",
+   "category": "attraction",
+   "classes": [
+    "Q39715"
+   ]
+  },
+  {
+   "label": "Towers",
+   "category": "attraction",
+   "classes": [
+    "Q12518"
+   ]
+  },
+  {
+   "label": "Viewpoints",
+   "category": "attraction",
+   "classes": [
+    "Q6017969"
+   ]
+  },
+  {
+   "label": "Heritage sites",
+   "category": "historical",
+   "classes": [
+    "Q358",
+    "Q1081138"
+   ],
+   "heritage": true
+  },
+  {
+   "label": "Other attractions",
+   "category": "attraction",
+   "classes": [
+    "Q570116"
+   ]
+  }
  ]
 }

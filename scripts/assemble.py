@@ -9,7 +9,7 @@ whoever shows the text must show that credit with its CC BY-SA licence.
 import html
 import re
 from collections import Counter
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 
 from geo import Territory, haversine_km
 
@@ -153,6 +153,8 @@ def select(
     fixes: dict,
     whole_words: Sequence[str] = (),
     ours: Sequence[str] = (),
+    no_sights: Collection[str] = (),
+    min_sites: int = 0,
 ) -> list[dict]:
     """
     The pages that become places, in the order given (English pages first, then the
@@ -161,7 +163,10 @@ def select(
     name, is left out (the names are English). Coordinates come from the fixes file,
     else Wikipedia or Wikidata (see choose_point). A description is no sight when it
     holds one of `not_a_sight` anywhere ("universit") or one of `whole_words` as a
-    word.
+    word, unless Wikidata gives it a heritage designation; a page whose Wikidata item
+    is in `no_sights` (see no_sight_items) is none
+    either. A page found through Wikidata only (`via` "wikidata") needs pages in
+    `min_sites` Wikipedias.
     """
     words = [w.lower() for w in not_a_sight if w.strip()]
     whole = (
@@ -187,6 +192,10 @@ def select(
         own = place_id(r)
         if rid in ids or (q and q in qids) or {rid, own, q} & hide:
             continue
+        if q and q in no_sights:
+            continue
+        if r.get("via") == "wikidata" and info.get("sites", 0) < min_sites:
+            continue
         english = r["wiki"] == "en"
         name = r["title"] if english else info.get("label")
         # a local page's own description is in its own language: only an English one is
@@ -194,9 +203,15 @@ def select(
         desc = r.get("description") if english else info.get("description")
         if not name or name.startswith(("List of", "Category:")):
             continue
-        if desc and (
-            any(w in desc.lower() for w in words)
-            or (whole and whole.search(desc.lower()))
+        # a heritage place is a site whatever its description says (the ruins of a
+        # "bombing", a historic "academy")
+        if (
+            desc
+            and not info.get("heritage")
+            and (
+                any(w in desc.lower() for w in words)
+                or (whole and whole.search(desc.lower()))
+            )
         ):
             continue
         wd_point = point(*info["coord"]) if info.get("coord") else None
@@ -241,6 +256,47 @@ def select(
             }
         )
     return kept
+
+
+def no_sight_items(
+    wd: dict,
+    roots_of: dict[str, set],
+    sights: Collection[str],
+    blocked: Collection[str],
+    never: Collection[str] = (),
+) -> set[str]:
+    """
+    The Wikidata items that are no sight: one of their classes (P31) is, or is a
+    subclass of, one of `blocked` (`roots_of` gives each class's roots: a wholesale
+    market is a marketplace) and none of a sight's (`sights`), or one of `never` even
+    when it is also a sight's or has a heritage designation (a business park is a
+    park, Japan an island country). Otherwise a place with a heritage designation
+    stays whatever it is (an old bank).
+    """
+    out: set[str] = set()
+    for q, info in wd.items():
+        roots = set().union(*(roots_of.get(c, set()) for c in info.get("classes", ())))
+        if roots & set(never) or (
+            not info.get("heritage")
+            and roots & set(blocked)
+            and not roots & set(sights)
+        ):
+            out.add(q)
+    return out
+
+
+def coverage(places: list[dict], checklist: dict[str, str]) -> dict:
+    """
+    How many of the checklist's places (Wikidata item: name) the snapshot holds, and
+    the names of those it does not.
+    """
+    have = {p.get("wikidata") for p in places}
+    missing = sorted(name for q, name in checklist.items() if q not in have)
+    return {
+        "checked": len(checklist),
+        "found": len(checklist) - len(missing),
+        "missing": missing,
+    }
 
 
 def reach(r: dict) -> tuple[int, float]:
