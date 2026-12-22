@@ -513,6 +513,15 @@ def usable(img: dict | None) -> bool:
     return bool(img and img.get("thumb") and img.get("license"))
 
 
+def english_text(r: dict, summaries: dict) -> str:
+    """
+    The text of the English page (`en_page`) of a place found by its page in another
+    language; empty when it has none.
+    """
+    page = r.get("en_page")
+    return summaries.get(("en", page["pageid"]), "") if page else ""
+
+
 def build(
     kept: list[dict],
     types: list[dict],
@@ -554,7 +563,10 @@ def build(
         slugs.add(slug)
         desc = r.get("desc_en")
         page = f"https://{r['wiki']}.wikipedia.org/?curid={r['pageid']}"
-        summary = summaries.get((r["wiki"], r["pageid"]), "")
+        text = {"wiki": r["wiki"], "pageid": r["pageid"], "title": r["title"]}
+        if english_text(r, summaries):
+            text = {"wiki": "en", **r["en_page"]}
+        summary = summaries.get((text["wiki"], text["pageid"]), "")
         place = {
             "id": r["id"],
             "slug": slug,
@@ -581,10 +593,10 @@ def build(
             ],
             "wikipedia": f"{r['wiki']}:{r['title']}",
             "summary": summary,
-            "summary_lang": r["wiki"] if summary else "",
+            "summary_lang": text["wiki"] if summary else "",
             "text_source": {
-                "title": r["title"],
-                "url": page,
+                "title": text["title"],
+                "url": f"https://{text['wiki']}.wikipedia.org/?curid={text['pageid']}",
                 "license": TEXT_LICENSE["name"],
                 "license_url": TEXT_LICENSE["url"],
             },
