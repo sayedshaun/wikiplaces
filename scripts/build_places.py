@@ -155,6 +155,21 @@ def wikidata_records(
         + (f", taking the {most} best known" if most and len(found) > most else "")
     )
     found = found[:most] if most else found
+    return page_records(w, langs, found, type_of, None, "wikidata")
+
+
+def page_records(
+    w: wiki.Wiki,
+    langs: list[str],
+    found: list[dict],
+    type_of: dict[str, int],
+    default: int | None,
+    via: str,
+) -> list[dict]:
+    """
+    The records of places found through Wikidata (as wiki.places gives them): each its
+    page's details, the type of its first root (else `default`), and `via`.
+    """
     out: list[dict] = []
     for lang in langs:
         mine = [p for p in found if p["lang"] == lang]
@@ -164,11 +179,60 @@ def wikidata_records(
         details = wiki.page_details(w, lang, sorted(set(ids.values())))
         for p in mine:
             pid = ids.get(p["title"])
-            if pid in details:
-                out.append(
-                    {**details[pid], "type": type_of[p["roots"][0]], "via": "wikidata"}
-                )
+            kind = type_of[p["roots"][0]] if p["roots"] else default
+            if pid in details and kind is not None:
+                out.append({**details[pid], "type": kind, "via": via})
     return out
+
+
+# what Wikidata calls a place one can go to (a building, a bridge, a cape, a pond),
+# unlike an event, a company or a troupe
+PLACES = {"Q618123": "geographical feature", "Q2221906": "geographic location"}
+
+
+def wikivoyage_records(
+    w: wiki.Wiki,
+    code: str,
+    langs: list[str],
+    wd_types: list[tuple[int, dict]],
+    countries: list[str],
+    records: list[dict],
+) -> list[dict]:
+    """
+    The pages of the places English Wikivoyage's articles on the country list to see or
+    to do that `records` do not hold yet, marked `via` "wikivoyage": of the first type
+    whose classes they are, else, when Wikidata calls them a place (PLACES), the type
+    marked "default". A listing that is itself a Wikivoyage destination (a town to go on
+    to, "[[Hakuba]]") is none.
+    """
+    type_of: dict[str, int] = {}
+    for i, t in wd_types:
+        for c in t["classes"]:
+            type_of.setdefault(c, i)
+    default = next((i for i, t in wd_types if t.get("default")), None)
+    articles = wiki.wikivoyage_articles(w, countries)
+    listed = wiki.wikivoyage_listings(w, list(articles))
+    destinations = set(articles.values())
+    have = {r["qid"] for r in records if r.get("qid")}
+    qids = {
+        x["wikidata"]
+        for x in listed
+        if x["wikidata"] and not x["name"].startswith("[[")
+    } - destinations
+    found = []
+    for p in wiki.item_places(
+        w, sorted(qids - have), list(type_of) + list(PLACES), langs
+    ):
+        kinds = [r for r in p["roots"] if r in type_of]
+        # of no kind of sight, it must at least be a place: not a festival, a company,
+        # a troupe ("Lake Suwa Fireworks Festival", "Tokyo Stock Exchange")
+        if kinds or set(p["roots"]) & set(PLACES):
+            found.append({**p, "roots": kinds})
+    print(
+        f"{code} Wikivoyage: {len(listed)} listings in {len(articles)} articles, "
+        f"{len(qids)} with a Wikidata item, {len(found)} of them new"
+    )
+    return page_records(w, langs, found, type_of, default, "wikivoyage")
 
 
 def build_country(code: str, args, w: wiki.Wiki) -> dict | None:
@@ -249,6 +313,9 @@ def build_country(code: str, args, w: wiki.Wiki) -> dict | None:
     wd_types = [(i, t) for i, t in enumerate(types) if t.get("classes")]
     if wd_types and countries and not args.no_wikidata:
         records += wikidata_records(w, code, cfg, langs, wd_types, countries, records)
+    # and the places Wikivoyage's travellers list to see and do
+    if wd_types and countries and not args.no_wikivoyage:
+        records += wikivoyage_records(w, code, langs, wd_types, countries, records)
 
     # Wikidata gives coordinates Wikipedia lacks, the English name of a page that exists
     # only in another language, and how many Wikipedias have a page on each place (to
@@ -378,7 +445,9 @@ def build_country(code: str, args, w: wiki.Wiki) -> dict | None:
         "format": FORMAT,
         "country": code,
         "built": datetime.datetime.now(datetime.UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
-        "partial": bool(args.only or args.no_local or args.no_wikidata),
+        "partial": bool(
+            args.only or args.no_local or args.no_wikidata or args.no_wikivoyage
+        ),
         "places": len(places),
         "photos": len(photos),
         "files": files,
@@ -469,6 +538,11 @@ def main() -> int:
         action="store_true",
         help="Wikipedia's categories only, no places found through Wikidata (never "
         "uploaded)",
+    )
+    ap.add_argument(
+        "--no-wikivoyage",
+        action="store_true",
+        help="no places found through Wikivoyage's listings (never uploaded)",
     )
     ap.add_argument(
         "--skip-days",

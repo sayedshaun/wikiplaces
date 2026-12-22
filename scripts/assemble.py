@@ -166,7 +166,8 @@ def select(
     word, unless Wikidata gives it a heritage designation; a page whose Wikidata item
     is in `no_sights` (see no_sight_items) is none
     either. A page found through Wikidata only (`via` "wikidata") needs pages in
-    `min_sites` Wikipedias.
+    `min_sites` Wikipedias; one a Wikivoyage listing gave (`via` "wikivoyage") does not,
+    travellers know it.
     """
     words = [w.lower() for w in not_a_sight if w.strip()]
     whole = (

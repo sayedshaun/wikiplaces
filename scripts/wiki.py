@@ -11,6 +11,7 @@ import gzip
 import http.client
 import json
 import os
+import re
 import time
 import urllib.error
 import urllib.parse
@@ -563,6 +564,65 @@ def page_title(url: str) -> tuple[str, str]:
     return host.split(".")[0], urllib.parse.unquote(path).replace("_", " ")
 
 
+# Wikivoyage's listing templates of the places to see and things to do:
+# {{see | name=... | wikidata=Q... }}, {{do ...}}, {{listing | type=see ...}}
+LISTING = re.compile(r"\{\{\s*(see|do|listing)\s*\|", re.IGNORECASE)
+QID = re.compile(r"Q[1-9][0-9]*")
+
+
+def template_params(text: str, start: int) -> tuple[dict[str, str], int]:
+    """
+    The named parameters of the template whose "{{" is at `start`, and where it ends:
+    nested templates and links ({{IATA|KIX}}, [[a|b]]) are kept whole.
+    """
+    depth, i, parts, last = 0, start, [], start + 2
+    while i < len(text):
+        two = text[i : i + 2]
+        if two in ("{{", "[["):
+            depth += 1
+            i += 2
+        elif two in ("}}", "]]"):
+            depth -= 1
+            i += 2
+            if depth == 0:
+                parts.append(text[last : i - 2])
+                break
+        elif text[i] == "|" and depth == 1:
+            parts.append(text[last:i])
+            last = i = i + 1
+        else:
+            i += 1
+    params = {}
+    for part in parts[1:]:
+        key, eq, value = part.partition("=")
+        if eq:
+            params[key.strip().lower()] = value.strip()
+    return params, i
+
+
+def listings(text: str, kinds: tuple[str, ...] = ("see", "do")) -> list[dict]:
+    """
+    The listings of one Wikivoyage page of the `kinds` given, each with its "kind",
+    "name" and "wikidata" (empty when it has none), in the order of the page.
+    """
+    out = []
+    for m in LISTING.finditer(text):
+        params, _ = template_params(text, m.start())
+        kind = m.group(1).lower()
+        kind = params.get("type", "").lower() if kind == "listing" else kind
+        if kind not in kinds:
+            continue
+        qid = params.get("wikidata", "")
+        out.append(
+            {
+                "kind": kind,
+                "name": params.get("name", ""),
+                "wikidata": qid if QID.fullmatch(qid) else "",
+            }
+        )
+    return out
+
+
 def sights(
     w: Wiki,
     countries: list[str],
@@ -596,6 +656,15 @@ def sights(
   FILTER(?w IN ({sites}))
 }}"""
     )
+    return places(rows, roots, langs)
+
+
+def places(rows: list[dict], roots: list[str], langs: list[str]) -> list[dict]:
+    """
+    Rows of ?item, ?root (may be missing), ?a (a Wikipedia page of it) and ?n (its
+    sitelinks) as places: each item once, with its page in the first of `langs` that has
+    one, its roots in the order of `roots`, and "sites"; the best known first.
+    """
     order = {r: i for i, r in enumerate(roots)}
     found: dict[str, dict] = {}
     for row in rows:
@@ -606,7 +675,8 @@ def sights(
             row["item"],
             {"qid": row["item"], "roots": set(), "sites": int(row.get("n", 0))},
         )
-        place["roots"].add(row["root"])
+        if row.get("root"):
+            place["roots"].add(row["root"])
         if "lang" not in place or langs.index(lang) < langs.index(place["lang"]):
             place.update(lang=lang, title=title)
     return sorted(
@@ -616,6 +686,67 @@ def sights(
         ),
         key=lambda p: -p["sites"],
     )
+
+
+def item_places(
+    w: Wiki, qids: list[str], roots: list[str], langs: list[str]
+) -> list[dict]:
+    """
+    The given items as places (see `places`), those with a page on one of the `langs`
+    Wikipedias; roots are those of `roots` each is an instance of, perhaps none.
+    """
+    sites = ", ".join(f"<https://{lang}.wikipedia.org/>" for lang in langs)
+    rows: list[dict] = []
+    for batch in chunks(sorted(set(qids)), 400):
+        rows += w.sparql(
+            f"""SELECT DISTINCT ?item ?root ?a ?n WHERE {{
+  VALUES ?item {{ {values(batch)} }}
+  ?item wikibase:sitelinks ?n .
+  OPTIONAL {{ VALUES ?root {{ {values(roots)} }} ?item wdt:P31/wdt:P279* ?root }}
+  ?a schema:about ?item ; schema:isPartOf ?w .
+  FILTER(?w IN ({sites}))
+}}"""
+        )
+    return places(rows, roots, langs)
+
+
+WIKIVOYAGE = "https://en.wikivoyage.org/"
+
+
+def wikivoyage_articles(w: Wiki, countries: list[str]) -> dict[str, str]:
+    """
+    English Wikivoyage's articles on the country and the places in it (its cities,
+    regions, parks), each title with its item.
+    """
+    return {
+        page_title(row["a"])[1]: row["item"]
+        for row in w.sparql(
+            f"""SELECT DISTINCT ?item ?a WHERE {{
+  {{ VALUES ?country {{ {values(countries)} }} ?item wdt:P17 ?country }}
+  UNION {{ VALUES ?item {{ {values(countries)} }} }}
+  ?a schema:about ?item ; schema:isPartOf <{WIKIVOYAGE}> .
+}}"""
+        )
+    }
+
+
+def wikivoyage_listings(w: Wiki, titles: list[str]) -> list[dict]:
+    """The see and do listings (see `listings`) of these English Wikivoyage pages."""
+    out: list[dict] = []
+    for batch in chunks(sorted(titles), 50):
+        pages, _ = w.query(
+            WIKIVOYAGE + "w/api.php",
+            titles="|".join(batch),
+            prop="revisions",
+            rvprop="content",
+            rvslots="main",
+        )
+        for p in sorted(pages, key=lambda p: p.get("title", "")):
+            for rev in p.get("revisions") or []:
+                out += listings(
+                    ((rev.get("slots") or {}).get("main") or {}).get("content", "")
+                )
+    return out
 
 
 def class_roots(w: Wiki, classes: list[str], roots: list[str]) -> dict[str, set]:

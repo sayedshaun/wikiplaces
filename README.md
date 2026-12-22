@@ -33,7 +33,8 @@ For **227 countries and territories**, one file of places each, where every plac
 
 **Why not just query Wikipedia?** Its search caps each category and skips pages without coordinates. WikiPlaces reads **whole
 categories** in English *and* the country's own languages (Bangla for Bangladesh, Japanese for Japan, …), then asks Wikidata
-for every castle, temple, museum, lake, volcano, heritage site, … in the country that those categories missed. It fills missing
+for every castle, temple, museum, lake, volcano, heritage site, … in the country that those categories missed, and reads what
+English Wikivoyage's travellers list to see and do there (Shibuya Crossing, Kabuki-za, Cape Sōya). It fills missing
 coordinates from Wikidata (and settles which one is right when the two disagree), keeps only places inside the country, and drops pages that aren't places to visit: by their words, and by what Wikidata says they are (a shop, a school, a
 station, a power plant), unless they are a listed heritage site. You get the result as
 one file, with nothing to set up and no API key.
@@ -190,9 +191,10 @@ flowchart LR
       WP["Wikipedia<br/>English + local languages"]
       WD["Wikidata<br/>sights by kind, names,<br/>coordinates, links"]
       CM["Commons<br/>photos and credits"]
+      WV["Wikivoyage<br/>places to see and do"]
     end
     GB["geoBoundaries<br/>districts"]
-    WP & WD & CM & GB --> B["build_places.py<br/>one country"]
+    WP & WD & CM & WV & GB --> B["build_places.py<br/>one country"]
     B --> F["filter: in the country?<br/>a place to visit?<br/>duplicates?"]
     F --> R["rank and cap<br/>(popularity)"]
     R --> P["publish.py<br/>→ this month's release"]
@@ -238,7 +240,8 @@ scripts/publish.py              adds each built country to the month's release a
 scripts/sqlite_db.py            the database of one country: its tables, and writing and reading it
 config/countries.json           every country: code, its name as Wikipedia's categories write it, whether it has administrative areas
 config/place_types.json         the categories read in every country ("Mosques in {country}" → religious), caps, words that mark a non-place,
-                                and the kinds of place asked of Wikidata (castle, Buddhist temple, waterfall, … → their category)
+                                and the kinds of place asked of Wikidata (castle, Buddhist temple, waterfall, … → their category), which
+                                Wikivoyage's listings take too
 config/filters.json             more words that mark a non-place, matched as whole words, and the Wikidata kinds that are none
 countries/default.json          extra categories and how deep each is read, for every country; how known a place found only
                                 through Wikidata must be, and how many such places a country takes
