@@ -375,6 +375,38 @@ class BuildTest(unittest.TestCase):
         )
         self.assertNotIn("bnwp-8", photos)
 
+    def test_text_is_the_english_pages_when_there_is_one(self):
+        def text(summaries, **more):
+            r = {
+                "id": "wp-40020",
+                "wiki": "es",
+                "pageid": 7,
+                "title": "Catedral de San Juan",
+                "name": "Cathedral of St. John",
+                "type": 0,
+                "lat": 40.8,
+                "lon": -73.9,
+                "coord_source": "wikipedia",
+                **more,
+            }
+            types = [{"label": "Churches", "category": "religious"}]
+            places, _ = assemble.build(
+                [r], types, lambda lon, lat: ("a", "b"), summaries, {}
+            )
+            p = places[0]
+            return p["summary"], p["summary_lang"], p["text_source"]["url"]
+
+        en = {"en_page": {"pageid": 40020, "title": "Cathedral of St. John"}}
+        spanish = {("es", 7): "La catedral."}
+        both = {**spanish, ("en", 40020): "The cathedral."}
+        es_page = "https://es.wikipedia.org/?curid=7"
+        self.assertEqual(
+            text(both, **en),
+            ("The cathedral.", "en", "https://en.wikipedia.org/?curid=40020"),
+        )
+        self.assertEqual(text(spanish, **en), ("La catedral.", "es", es_page))
+        self.assertEqual(text(both), ("La catedral.", "es", es_page))
+
     def test_a_photo_without_a_licence_is_left_out(self):
         kept = select([page(1, "Sajek Valley", lon=90.9, image="Sajek_view.jpg")])
         images = {("en", "Sajek_view.jpg"): {"thumb": "https://x/a.jpg", "license": ""}}

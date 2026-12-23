@@ -440,20 +440,28 @@ def build_country(code: str, args, w: wiki.Wiki) -> dict | None:
     if not kept:
         return None
 
-    summaries: dict = {}
+    # a place found by its page in another language may have an English page too: its
+    # text is that page's (assemble.build), and its own page's only when that has none
+    for r in kept:
+        info = wd.get(r.get("qid")) or {}
+        if r["wiki"] != "en" and info.get("en_pageid"):
+            r["en_page"] = {"pageid": info["en_pageid"], "title": info["enwiki"]}
+    english = {r["pageid"] for r in kept if r["wiki"] == "en"} | {
+        r["en_page"]["pageid"] for r in kept if r.get("en_page")
+    }
+    summaries: dict = {
+        ("en", pid): t for pid, t in wiki.extracts(w, "en", sorted(english)).items()
+    }
     images: dict = {}
     for lang in page_langs:
         mine = [r for r in kept if r["wiki"] == lang]
         if not mine:
             continue
-        summaries.update(
-            {
-                (lang, pid): t
-                for pid, t in wiki.extracts(
-                    w, lang, [r["pageid"] for r in mine]
-                ).items()
-            }
-        )
+        if lang != "en":
+            ids = [r["pageid"] for r in mine if not assemble.english_text(r, summaries)]
+            summaries.update(
+                {(lang, pid): t for pid, t in wiki.extracts(w, lang, ids).items()}
+            )
         images.update(
             {
                 (lang, f): v
