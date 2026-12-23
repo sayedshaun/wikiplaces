@@ -51,6 +51,10 @@ class WikidataRecordsTest(unittest.TestCase):
             ],
         )
 
+    def test_every_country_leaves_out_places_without_a_point_of_their_own(self):
+        for code in ("BD", "FR", "ES", "JP", "US"):
+            self.assertIs(build_places.settings(code)["approximate"], False)
+
     def test_the_settings_name_the_languages_a_page_may_be_in(self):
         spain, china = build_places.settings("ES"), build_places.settings("CN")
         self.assertIn("ca", spain["local_wikis"])
