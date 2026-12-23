@@ -382,24 +382,27 @@ def build_country(code: str, args, w: wiki.Wiki) -> dict | None:
         sight_classes + blocked_classes + never_classes + [*PLACES, *SETTLEMENTS],
     )
     sight_items = assemble.items_of(wd, roots_of, sight_classes)
-    # roughly where the places without coordinates are
-    place_items = sight_items | (
-        assemble.items_of(wd, roots_of, PLACES)
-        - assemble.items_of(wd, roots_of, SETTLEMENTS)
-    )
-    unlocated = {
-        r["qid"]
-        for r in records
-        if r.get("qid") in wd and r["lat"] is None and not wd[r["qid"]].get("coord")
-    }
-    rough = assemble.rough_points(
-        records,
-        wd,
-        area_points(w, sorted({a for q in unlocated for a in wd[q]["within"]})),
-        areas.territory,
-        areas.district_of,
-        place_items,
-    )
+    # roughly where the places without coordinates are, for an app that shows them; one
+    # that puts every place on a map leaves them out ("approximate": false)
+    rough: dict = {}
+    if cfg.get("approximate"):
+        place_items = sight_items | (
+            assemble.items_of(wd, roots_of, PLACES)
+            - assemble.items_of(wd, roots_of, SETTLEMENTS)
+        )
+        unlocated = {
+            r["qid"]
+            for r in records
+            if r.get("qid") in wd and r["lat"] is None and not wd[r["qid"]].get("coord")
+        }
+        rough = assemble.rough_points(
+            records,
+            wd,
+            area_points(w, sorted({a for q in unlocated for a in wd[q]["within"]})),
+            areas.territory,
+            areas.district_of,
+            place_items,
+        )
     no_sights = assemble.no_sight_items(
         wd, roots_of, sight_classes, blocked_classes, never_classes
     )
