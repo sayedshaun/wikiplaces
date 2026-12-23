@@ -16,6 +16,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import zlib
 
 
 def user_agent() -> str:
@@ -41,6 +42,9 @@ ENTITY = "http://www.wikidata.org/entity/"
 # QLever's copy of Wikidata: it answers a whole country's sights in a minute, where the
 # Wikidata Query Service times out (Japan's 30,000 shrines and temples)
 QLEVER = "https://qlever.dev/api/wikidata"
+# Wikidata's own query service: a minute at most per query, so only for the light ones,
+# when QLever limits us
+WDQS = "https://query.wikidata.org/sparql"
 SPARQL_PREFIXES = """\
 PREFIX wd: <http://www.wikidata.org/entity/>
 PREFIX wdt: <http://www.wikidata.org/prop/direct/>
@@ -67,6 +71,17 @@ MAXLAG_SLOW, SLOW_AFTER, SLOW_FOR = 30, 120, 3600
 QUERY_PATIENCE = 4500
 
 
+def error_text(e: urllib.error.HTTPError, most: int) -> str:
+    """What a refusal says, on one line: unpacked, as servers compress these too."""
+    raw = e.read()
+    if raw[:2] == b"\x1f\x8b":
+        try:
+            raw = gzip.decompress(raw)
+        except (OSError, EOFError, zlib.error):
+            pass
+    return " ".join(raw.decode(errors="replace").split())[:most]
+
+
 class Wiki:
     def __init__(
         self,
@@ -89,6 +104,8 @@ class Wiki:
         self.busy = 0.0
         # the same for a query server's limit (QUERY_PATIENCE)
         self.limited = 0.0
+        # until when a query server that limits us asked not to be asked
+        self.limited_until: dict[str, float] = {}
         self.log = log
         self.calls = 0
         # hosts whose replicas have lagged past MAXLAG for SLOW_AFTER seconds: until
@@ -216,63 +233,75 @@ class Wiki:
             return data
         raise RuntimeError(f"{endpoint}: no answer after {self.tries} tries")
 
-    def sparql(self, query: str, endpoint: str = QLEVER) -> list[dict[str, str]]:
+    def sparql(
+        self, query: str, endpoint: str = QLEVER, backup: str | None = None
+    ) -> list[dict[str, str]]:
         """
         The rows of a SPARQL query (PREFIXES added), each value as a plain string: an
         item's id ("Q17") rather than its address, other values as they are. Tried again
-        after a pause when the server is busy or the network fails; when it says we have
-        asked too much (429), for as long as it takes, up to QUERY_PATIENCE in all.
+        after a pause when the server is busy or the network fails. When it says we have
+        asked too much (429), `backup` is asked once instead; without one, or when that
+        fails too, the wait is as long as it takes, up to QUERY_PATIENCE in all.
         """
-        body = urllib.parse.urlencode({"query": SPARQL_PREFIXES + query}).encode()
         host = urllib.parse.urlsplit(endpoint).netloc
         wait = 5.0
         tries = 0
-        while tries < self.tries:
-            time.sleep(self.pause)
-            self.calls += 1
-            tries += 1
-            req = urllib.request.Request(
-                endpoint,
-                data=body,
-                headers={
-                    "User-Agent": user_agent(),
-                    "Accept": "application/sparql-results+json",
-                    "Accept-Encoding": "gzip",
-                },
-            )
+
+        def from_backup() -> list[dict[str, str]] | None:
+            nonlocal backup
+            if not backup:
+                return None
+            other, backup = backup, None
             try:
-                with urllib.request.urlopen(req, timeout=300) as r:
-                    raw = r.read()
-                    if r.headers.get("Content-Encoding") == "gzip":
-                        raw = gzip.decompress(raw)
-                    data = json.loads(raw)
+                return self.sparql_once(query, other, 75)
+            except (OSError, http.client.HTTPException, ValueError) as e:
+                # OSError: HTTPError, URLError, TimeoutError; ValueError: it ran out of
+                # time part way through its answer
+                self.log(f"  {urllib.parse.urlsplit(other).netloc}: {e}")
+                return None
+
+        if time.monotonic() < self.limited_until.get(host, 0):
+            rows = from_backup()
+            if rows is not None:
+                return rows
+        while tries < self.tries:
+            tries += 1
+            try:
+                return self.sparql_once(query, endpoint, 300)
             except urllib.error.HTTPError as e:
-                if e.code == 429 or e.code >= 500:
-                    asked = e.headers.get("Retry-After", "")
-                    delay = float(asked) if asked.isdigit() else wait
-                    why = ""
-                    if e.code == 429:
-                        # a limit, not a failure: it uses up no try, and is not asked
-                        # again sooner each time
-                        delay = max(delay, wait)
-                        why = " ".join(e.read(300).decode(errors="replace").split())
-                        if self.limited + delay > QUERY_PATIENCE:
-                            raise RuntimeError(
-                                f"{endpoint}: still limited after "
-                                f"{self.limited:.0f} s: {why}"
-                            ) from e
-                        self.limited += delay
-                        tries -= 1
-                    self.log(
-                        f"  {e.code} from {host}, waiting {delay:.0f} s"
-                        + (f": {why}" if why else "")
-                    )
-                    time.sleep(delay)
-                    wait = min(wait * 2, 300)
-                    continue
-                raise RuntimeError(
-                    f"{endpoint}: {e.code}: {e.read()[:500].decode(errors='replace')}"
-                ) from e
+                if e.code != 429 and e.code < 500:
+                    raise RuntimeError(
+                        f"{endpoint}: {e.code}: {error_text(e, 500)}"
+                    ) from e
+                asked = e.headers.get("Retry-After", "")
+                delay = float(asked) if asked.isdigit() else wait
+                why = ""
+                if e.code == 429:
+                    # a limit, not a failure: it uses up no try, and is not asked again
+                    # sooner each time
+                    tries -= 1
+                    delay = max(delay, wait)
+                    why = error_text(e, 300)
+                    self.limited_until[host] = time.monotonic() + delay
+                    if backup:
+                        self.log(
+                            f"  429 from {host} for {delay:.0f} s, asking "
+                            f"{urllib.parse.urlsplit(backup).netloc}: {why}"
+                        )
+                        rows = from_backup()
+                        if rows is not None:
+                            return rows
+                    if self.limited + delay > QUERY_PATIENCE:
+                        raise RuntimeError(
+                            f"{endpoint}: still limited after {self.limited:.0f} s: "
+                            f"{why}"
+                        ) from e
+                    self.limited += delay
+                self.log(
+                    f"  {e.code} from {host}, waiting {delay:.0f} s"
+                    + (f": {why}" if why else "")
+                )
+                time.sleep(delay)
             except (
                 urllib.error.URLError,
                 http.client.HTTPException,
@@ -283,18 +312,37 @@ class Wiki:
                 # ValueError, IncompleteRead: an answer cut off part way
                 self.log(f"  {endpoint}: {e}, waiting {wait:.0f} s")
                 time.sleep(wait)
-                wait = min(wait * 2, 300)
-                continue
-            return [
-                {
-                    k: v["value"].removeprefix(ENTITY)
-                    if v.get("type") == "uri"
-                    else v["value"]
-                    for k, v in row.items()
-                }
-                for row in data["results"]["bindings"]
-            ]
+            wait = min(wait * 2, 300)
         raise RuntimeError(f"{endpoint}: no answer after {self.tries} tries")
+
+    def sparql_once(
+        self, query: str, endpoint: str, timeout: float
+    ) -> list[dict[str, str]]:
+        """One request of `sparql`, without trying again."""
+        time.sleep(self.pause)
+        self.calls += 1
+        req = urllib.request.Request(
+            endpoint,
+            data=urllib.parse.urlencode({"query": SPARQL_PREFIXES + query}).encode(),
+            headers={
+                "User-Agent": user_agent(),
+                "Accept": "application/sparql-results+json",
+                "Accept-Encoding": "gzip",
+            },
+        )
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            raw = r.read()
+            if r.headers.get("Content-Encoding") == "gzip":
+                raw = gzip.decompress(raw)
+        return [
+            {
+                k: v["value"].removeprefix(ENTITY)
+                if v.get("type") == "uri"
+                else v["value"]
+                for k, v in row.items()
+            }
+            for row in json.loads(raw)["results"]["bindings"]
+        ]
 
     def query(self, endpoint: str, **params) -> tuple[list[dict], dict[str, list]]:
         """
@@ -753,7 +801,8 @@ def item_places(
   OPTIONAL {{ VALUES ?root {{ {values(roots)} }} ?item wdt:P31/wdt:P279* ?root }}
   ?a schema:about ?item ; schema:isPartOf ?w .
   FILTER(?w IN ({sites}))
-}}"""
+}}""",
+            backup=WDQS,
         )
     return places(rows, roots, langs)
 
@@ -798,17 +847,38 @@ def wikivoyage_listings(w: Wiki, titles: list[str]) -> list[dict]:
 
 
 def class_roots(w: Wiki, classes: list[str], roots: list[str]) -> dict[str, set]:
-    """Which of `roots` each class is (P279*): a souvenir shop is a shop."""
-    out: dict[str, set] = {}
-    for batch in chunks(sorted(set(classes)), 400):
-        for row in w.sparql(
-            f"""SELECT DISTINCT ?c ?root WHERE {{
+    """
+    Which of `roots` each class is, itself included (P279*): a souvenir shop is a shop.
+    Asked one step up at a time, all classes together, which any server answers at once;
+    P279* itself takes Wikidata's own most of its minute.
+    """
+    parents: dict[str, set] = {}
+    todo = set(classes)
+    while todo:
+        for c in todo:
+            parents[c] = set()
+        for batch in chunks(sorted(todo), 2000):
+            for row in w.sparql(
+                f"""SELECT DISTINCT ?c ?p WHERE {{
   VALUES ?c {{ {values(batch)} }}
-  VALUES ?root {{ {values(roots)} }}
-  ?c wdt:P279* ?root
-}}"""
-        ):
-            out.setdefault(row["c"], set()).add(row["root"])
+  ?c wdt:P279 ?p
+}}""",
+                backup=WDQS,
+            ):
+                # an unknown value ("some class") is no item
+                if QID.fullmatch(row["p"]):
+                    parents[row["c"]].add(row["p"])
+        todo = {p for c in todo for p in parents[c]} - parents.keys()
+    wanted = set(roots)
+    out: dict[str, set] = {}
+    for c in set(classes):
+        above, stack = {c}, [c]
+        while stack:
+            new = parents[stack.pop()] - above
+            above |= new
+            stack += new
+        if above & wanted:
+            out[c] = above & wanted
     return out
 
 
@@ -829,7 +899,8 @@ def world_heritage(w: Wiki, countries: list[str]) -> dict[str, str]:
   VALUES ?d {{ {values(WORLD_HERITAGE)} }}
   ?item wdt:P17 ?country ; wdt:P1435 ?d ; wdt:P625 ?c .
   ?a schema:about ?item ; schema:isPartOf <https://en.wikipedia.org/> .
-}}"""
+}}""",
+            backup=WDQS,
         )
     }
 

@@ -267,13 +267,13 @@ class SightsTest(unittest.TestCase):
             mock.patch("urllib.request.urlopen", urlopen),
             mock.patch("time.sleep") as sleep,
         ):
-            got = wiki.class_roots(w, ["Q5"], ["Q6"])
+            got = w.sparql("SELECT")
         return got, [c.args[0] for c in sleep.call_args_list if c.args[0]], log
 
     def test_a_query_servers_limit_is_waited_out_for_over_an_hour(self):
         # more refusals than a failing server gets tries
         got, waits, log = self.limit(16)
-        self.assertEqual(got, {"Q5": {"Q6"}})
+        self.assertEqual(got, [{"c": "Q5", "root": "Q6"}])
         # as long as it asks, and longer each time
         self.assertEqual(waits[:4], [10, 10, 20, 40])
         self.assertGreater(sum(waits), 3000)
@@ -296,8 +296,73 @@ class SightsTest(unittest.TestCase):
             return got
 
         with mock.patch("urllib.request.urlopen", urlopen), mock.patch("time.sleep"):
-            got = wiki.class_roots(wiki.Wiki(log=lambda _: None), ["Q5"], ["Q6"])
-        self.assertEqual(got, {"Q5": {"Q6"}})
+            got = wiki.Wiki(log=lambda _: None).sparql("SELECT")
+        self.assertEqual(got, [{"c": "Q5", "root": "Q6"}])
+
+    def servers(self, backup_answers):
+        """
+        Two queries while QLever limits us, with a backup that gives `backup_answers`
+        in turn and QLever answering from its second request on: the rows, the servers
+        asked and the log.
+        """
+        asked, log = [], []
+        backup = iter(backup_answers)
+
+        def urlopen(req, **k):
+            asked.append(urllib.parse.urlsplit(req.full_url).netloc)
+            if req.full_url == wiki.WDQS:
+                got = next(backup)
+                if isinstance(got, Exception):
+                    raise got
+                return got
+            if asked.count("qlever.dev") > 1:
+                return Answer(sparql_rows({"c": "Q1"}))
+            raise urllib.error.HTTPError(
+                "u",
+                429,
+                "limit",
+                {"Retry-After": "600"},
+                io.BytesIO(gzip.compress(b"budget used")),
+            )
+
+        w = wiki.Wiki(pause=0, log=log.append)
+        with mock.patch("urllib.request.urlopen", urlopen), mock.patch("time.sleep"):
+            rows = [w.sparql("SELECT", backup=wiki.WDQS) for _ in range(2)]
+        return rows, asked, log, w.limited
+
+    def test_a_limited_query_goes_to_the_other_server(self):
+        two = [Answer(sparql_rows({"c": "Q2"})) for _ in range(2)]
+        rows, asked, log, limited = self.servers(two)
+        self.assertEqual(rows, [[{"c": "Q2"}]] * 2)
+        # and QLever is left alone for as long as it asked
+        self.assertEqual(asked, ["qlever.dev"] + ["query.wikidata.org"] * 2)
+        self.assertEqual(limited, 0)
+        # its reason, though compressed, can be read
+        self.assertIn("budget used", log[0])
+
+    def test_a_limit_is_waited_out_when_the_other_server_fails_too(self):
+        cut_off = Answer({})
+        cut_off.seek(0, 2)
+        cut_off.headers = {}
+        rows, asked, _, limited = self.servers(
+            [cut_off, urllib.error.HTTPError("u", 500, "timeout", {}, None)]
+        )
+        self.assertEqual(rows, [[{"c": "Q1"}]] * 2)
+        self.assertEqual(asked.count("query.wikidata.org"), 2)
+        self.assertEqual(limited, 600)
+
+    def test_the_roots_of_a_class_are_found_step_by_step(self):
+        # a souvenir shop is a shop is a building; a loop (Q8, Q9) ends
+        up = {"Q1": ["Q2"], "Q2": ["Q3", "_:b0"], "Q8": ["Q9"], "Q9": ["Q8"]}
+
+        def sparql(query, **k):
+            asked = wiki.re.findall(r"wd:(Q\d+)", query)
+            return [{"c": c, "p": p} for c in asked for p in up.get(c, [])]
+
+        w = wiki.Wiki()
+        with mock.patch.object(w, "sparql", sparql):
+            got = wiki.class_roots(w, ["Q1", "Q3", "Q7", "Q8"], ["Q2", "Q3", "Q9"])
+        self.assertEqual(got, {"Q1": {"Q2", "Q3"}, "Q3": {"Q3"}, "Q8": {"Q9"}})
 
 
 class ListingsTest(unittest.TestCase):
