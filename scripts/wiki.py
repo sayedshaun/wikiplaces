@@ -62,6 +62,9 @@ def api(lang: str) -> str:
 MAXLAG = 5
 # after SLOW_AFTER seconds of refusals, accept MAXLAG_SLOW for SLOW_FOR seconds
 MAXLAG_SLOW, SLOW_AFTER, SLOW_FOR = 30, 120, 3600
+# how long, in all, a country's build may wait for a query server that limits us (429):
+# QLever gives each client so much query time an hour, so a little over an hour
+QUERY_PATIENCE = 4500
 
 
 class Wiki:
@@ -84,6 +87,8 @@ class Wiki:
         # the next day's run builds it again.
         self.budget = budget
         self.busy = 0.0
+        # the same for a query server's limit (QUERY_PATIENCE)
+        self.limited = 0.0
         self.log = log
         self.calls = 0
         # hosts whose replicas have lagged past MAXLAG for SLOW_AFTER seconds: until
@@ -215,13 +220,17 @@ class Wiki:
         """
         The rows of a SPARQL query (PREFIXES added), each value as a plain string: an
         item's id ("Q17") rather than its address, other values as they are. Tried again
-        after a pause when the server is busy or the network fails.
+        after a pause when the server is busy or the network fails; when it says we have
+        asked too much (429), for as long as it takes, up to QUERY_PATIENCE in all.
         """
         body = urllib.parse.urlencode({"query": SPARQL_PREFIXES + query}).encode()
+        host = urllib.parse.urlsplit(endpoint).netloc
         wait = 5.0
-        for _ in range(self.tries):
+        tries = 0
+        while tries < self.tries:
             time.sleep(self.pause)
             self.calls += 1
+            tries += 1
             req = urllib.request.Request(
                 endpoint,
                 data=body,
@@ -241,9 +250,22 @@ class Wiki:
                 if e.code == 429 or e.code >= 500:
                     asked = e.headers.get("Retry-After", "")
                     delay = float(asked) if asked.isdigit() else wait
+                    why = ""
+                    if e.code == 429:
+                        # a limit, not a failure: it uses up no try, and is not asked
+                        # again sooner each time
+                        delay = max(delay, wait)
+                        why = " ".join(e.read(300).decode(errors="replace").split())
+                        if self.limited + delay > QUERY_PATIENCE:
+                            raise RuntimeError(
+                                f"{endpoint}: still limited after "
+                                f"{self.limited:.0f} s: {why}"
+                            ) from e
+                        self.limited += delay
+                        tries -= 1
                     self.log(
-                        f"  {e.code} from {urllib.parse.urlsplit(endpoint).netloc}, "
-                        f"waiting {delay:.0f} s"
+                        f"  {e.code} from {host}, waiting {delay:.0f} s"
+                        + (f": {why}" if why else "")
                     )
                     time.sleep(delay)
                     wait = min(wait * 2, 300)
