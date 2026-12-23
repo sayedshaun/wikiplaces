@@ -224,7 +224,8 @@ The build follows Wikimedia's [API etiquette](https://www.mediawiki.org/wiki/API
 - **`maxlag=5`:** while Wikimedia's servers are behind, the build waits as long as they ask. Only when a replica has stayed a little
   behind for two minutes (Wikidata's can for hours, seen from some data centres) does it accept up to 30 seconds of lag, for an hour.
 - **Country-wide questions to Wikidata** (every castle in Japan) go to [QLever](https://qlever.dev/wikidata), a fast public
-  copy of Wikidata's query service, a few per country, not to Wikimedia's own query service.
+  copy of Wikidata's query service, a few per country, not to Wikimedia's own query service. Only while QLever says it was asked too
+  much do the light ones go to Wikimedia's.
 - **Backs off** on "too many requests" or a server error, using `Retry-After` when given, and gives up on a country after two hours.
 
 <details>
