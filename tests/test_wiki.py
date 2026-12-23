@@ -242,6 +242,47 @@ class SightsTest(unittest.TestCase):
     def test_a_busy_query_server_is_asked_again(self):
         self.asked_again(urllib.error.HTTPError("u", 503, "busy", {}, None))
 
+    def limit(self, times):
+        """A query refused `times` times (429) and then answered; its waits and log."""
+        good = Answer(sparql_rows({"c": "Q5", "root": "Q6"}))
+        calls = iter(
+            [
+                urllib.error.HTTPError(
+                    "u", 429, "limit", {"Retry-After": "10"}, io.BytesIO(b"budget used")
+                )
+                for _ in range(times)
+            ]
+            + [good]
+        )
+
+        def urlopen(*a, **k):
+            got = next(calls)
+            if isinstance(got, Exception):
+                raise got
+            return got
+
+        log = []
+        w = wiki.Wiki(pause=0, log=log.append)
+        with (
+            mock.patch("urllib.request.urlopen", urlopen),
+            mock.patch("time.sleep") as sleep,
+        ):
+            got = wiki.class_roots(w, ["Q5"], ["Q6"])
+        return got, [c.args[0] for c in sleep.call_args_list if c.args[0]], log
+
+    def test_a_query_servers_limit_is_waited_out_for_over_an_hour(self):
+        # more refusals than a failing server gets tries
+        got, waits, log = self.limit(16)
+        self.assertEqual(got, {"Q5": {"Q6"}})
+        # as long as it asks, and longer each time
+        self.assertEqual(waits[:4], [10, 10, 20, 40])
+        self.assertGreater(sum(waits), 3000)
+        self.assertIn("budget used", log[0])
+
+    def test_a_query_servers_limit_is_not_waited_out_for_ever(self):
+        with self.assertRaisesRegex(RuntimeError, "still limited.*budget used"):
+            self.limit(100)
+
     def test_an_answer_cut_off_part_way_is_asked_again(self):
         self.asked_again(http.client.IncompleteRead(b"x" * 100))
 
