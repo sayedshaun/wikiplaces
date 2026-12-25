@@ -203,6 +203,19 @@ class SelectTest(unittest.TestCase):
             ],
         )
 
+    def test_a_rounded_point_gives_way_to_a_finer_one(self):
+        fine, town = (42.26591, 2.96012), (42.27, 2.96)
+        choose = assemble.choose_point
+        self.assertEqual(choose(town, fine, None), (fine, "wikidata", None))
+        # whole minutes of arc (42°16′, 2°57′) are as rough as two decimals
+        minutes = (42.266667, 2.95)
+        self.assertEqual(choose(minutes, fine, None), (fine, "wikidata", None))
+        self.assertEqual(choose(town, minutes, None), (town, "wikipedia", None))
+        # Wikipedia's own exact point stays
+        other = (42.26712, 2.96211)
+        self.assertEqual(choose(other, fine, None), (other, "wikipedia", None))
+        self.assertEqual(choose(other, town, None), (other, "wikipedia", None))
+
     def test_minutes_typed_as_decimals(self):
         self.assertAlmostEqual(assemble.as_minutes(23.43), 23.716667, places=5)
         self.assertAlmostEqual(assemble.as_minutes(-4.3), -4.5, places=5)

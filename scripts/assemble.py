@@ -110,6 +110,16 @@ def misread(wp: tuple[float, float], wd: tuple[float, float]) -> bool:
     )
 
 
+def rounded(p: tuple[float, float]) -> bool:
+    """
+    A point given only to about a kilometre: two decimals at most (42.27, 2.96: where
+    Catalan Wikipedia puts 107 sights of Figueres) or whole minutes of arc.
+    """
+    return all(abs(x - round(x, 2)) < 1e-9 for x in p) or all(
+        abs(x * 60 - round(x * 60)) < 0.005 for x in p
+    )
+
+
 def choose_point(
     wp: tuple[float, float] | None,
     wd: tuple[float, float] | None,
@@ -119,8 +129,9 @@ def choose_point(
     Wikipedia's point, else Wikidata's. When both exist and lie more than DISAGREE_KM
     apart, one of them is wrong (a dropped minus sign or digit, minutes typed as
     decimals): the one on the land is kept; when neither is, the one nearer the land;
-    when both are, Wikidata's if Wikipedia's is misread, else Wikipedia's. Returns the
-    point, its source and, when the doubt is left, how far apart they are.
+    when both are, Wikidata's if Wikipedia's is misread, else Wikipedia's. Closer
+    together, Wikidata's is taken when only Wikipedia's is rounded. Returns the point,
+    its source and, when the doubt is left, how far apart they are.
     """
     if not wp:
         return wd, "wikidata", None
@@ -128,6 +139,14 @@ def choose_point(
         return wp, "wikipedia", None
     apart = haversine_km(*wp, *wd)
     if apart <= DISAGREE_KM:
+        # not off the land, for a sight by the sea or a border
+        on_land = (
+            territory is None
+            or territory.within(wd[1], wd[0], NEAR_KM)
+            or not territory.within(wp[1], wp[0], NEAR_KM)
+        )
+        if rounded(wp) and not rounded(wd) and on_land:
+            return wd, "wikidata", None
         return wp, "wikipedia", None
     if territory is not None:
         a = territory.within(wp[1], wp[0], NEAR_KM)
